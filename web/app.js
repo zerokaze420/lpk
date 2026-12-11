@@ -41,12 +41,6 @@ function resultRow(entry) {
   const row = document.createElement('article'); row.className = 'catalog-row';
   const icon = document.createElement('span'); icon.className = 'app-icon';
   icon.textContent = entry.name?.[0]?.toLocaleUpperCase() || 'L';
-  if (entry.iconUrl) {
-    const image = document.createElement('img');
-    image.src = entry.iconUrl; image.alt = ''; image.loading = 'lazy';
-    image.onerror = () => image.remove();
-    icon.append(image);
-  }
   const info = document.createElement('div'); info.className = 'app-info';
   const title = document.createElement('div'); title.className = 'app-title';
   const name = document.createElement('h3'); name.textContent = entry.name;
@@ -64,9 +58,9 @@ function resultRow(entry) {
   return row;
 }
 
-function encodeInput(entry, icon, files, extras) {
+function encodeInput(packageYaml, manifestYaml, icon, files, extras) {
   const encoder = new TextEncoder();
-  const pieces = [encoder.encode(entry.packageYaml), encoder.encode(entry.manifestYaml), icon];
+  const pieces = [encoder.encode(packageYaml), encoder.encode(manifestYaml), icon];
   for (const file of files) pieces.push(encoder.encode(file.path), file.bytes);
   for (const file of extras) pieces.push(encoder.encode(file.path), file.bytes);
   const total = pieces.reduce((sum, piece) => sum + 4 + piece.length, 8);
@@ -100,15 +94,22 @@ async function buildInWasm(input) {
 async function download(entry, button) {
   button.disabled = true;
   try {
-    status(`正在读取 ${entry.repo} 的项目文件…`);
-    const [icon, ...content] = await Promise.all([
+    status(`正在读取 ${entry.repo} 的清单和项目文件…`);
+    const root = `https://raw.githubusercontent.com/${entry.repo}/${entry.rev}`;
+    const [packageBytes, manifestBytes, icon, deployParams, ...content] = await Promise.all([
+      asset(entry.packageUrl || `${root}/package.yml`),
+      asset(entry.manifestUrl || `${root}/lzc-manifest.yml`),
       entry.iconUrl ? asset(entry.iconUrl) : Promise.resolve(new Uint8Array()),
+      entry.deployParamsUrl ? asset(entry.deployParamsUrl) : Promise.resolve(new Uint8Array()),
       ...(entry.contentFiles || []).map(file => asset(file.url)),
     ]);
+    const decoder = new TextDecoder('utf-8', { fatal: true });
+    const packageYaml = decoder.decode(packageBytes);
+    const manifestYaml = decoder.decode(manifestBytes);
     const files = (entry.contentFiles || []).map((file, index) => ({ path: file.path, bytes: content[index] }));
-    const extras = entry.deployParamsUrl ? [{ path: 'deploy_params.yml', bytes: await asset(entry.deployParamsUrl) }] : [];
+    const extras = entry.deployParamsUrl ? [{ path: 'deploy_params.yml', bytes: deployParams }] : [];
     status(`正在用 Rust/Wasm 打包 ${entry.name}…`);
-    const bytes = await buildInWasm(encodeInput(entry, icon, files, extras));
+    const bytes = await buildInWasm(encodeInput(packageYaml, manifestYaml, icon, files, extras));
     const url = URL.createObjectURL(new Blob([bytes], { type: 'application/x-tar' }));
     const link = document.createElement('a');
     link.href = url; link.download = `${entry.id}-v${entry.version}.lpk`; link.click();

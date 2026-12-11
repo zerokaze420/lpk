@@ -80,6 +80,8 @@ export function entryFromFiles({ repo, rev, stars, packageYaml, manifestYaml, bu
   return {
     id, name, version, repo, rev, stars,
     packageYaml, manifestYaml,
+    packageUrl: rawUrl(repo, rev, 'package.yml'),
+    manifestUrl: rawUrl(repo, rev, 'lzc-manifest.yml'),
     iconUrl: iconPath ? rawUrl(repo, rev, iconPath) : null,
     contentFiles: content.map(file => ({ path: file.path.slice(contentPath.length + 1), url: rawUrl(repo, rev, file.path), size: file.size || 0 })),
     deployParamsUrl: paths.has('lzc-deploy-params.yml') ? rawUrl(repo, rev, 'lzc-deploy-params.yml') : null,
@@ -196,7 +198,8 @@ export async function collect() {
     console.error(`checked ${Math.min(start + 30, candidates.length)}/${candidates.length}; indexed ${catalog.length}`);
   }
   catalog.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-  return { generatedAt: new Date().toISOString(), count: catalog.length, entries: catalog };
+  const entries = catalog.map(({ packageYaml, manifestYaml, ...entry }) => entry);
+  return { generatedAt: new Date().toISOString(), count: entries.length, entries };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

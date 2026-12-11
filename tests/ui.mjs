@@ -11,11 +11,22 @@ function element(tag = 'div') {
 const elements = new Map();
 for (const id of ['query','status','listTitle','resultCount','results']) elements.set(id, element());
 globalThis.document = { getElementById: id => elements.get(id), createElement: element };
-const catalog = JSON.parse(readFileSync('web/catalog.json', 'utf8'));
+const sources = JSON.parse(readFileSync('web/catalog.json', 'utf8'));
+const catalog = { ...sources, entries: sources.entries.map(({ packageYaml, manifestYaml, ...entry }) => ({
+  ...entry,
+  packageUrl: `https://raw.githubusercontent.com/${entry.repo}/${entry.rev}/package.yml`,
+  manifestUrl: `https://raw.githubusercontent.com/${entry.repo}/${entry.rev}/lzc-manifest.yml`,
+})) };
+let assetFetches = 0;
 globalThis.fetch = async url => {
   if (url === './catalog.json') return { ok: true, json: async () => catalog };
   if (String(url).startsWith('https://raw.githubusercontent.com/')) {
-    const value = String(url).endsWith('.png') ? new Uint8Array([137,80,78,71,13,10,26,10]) : new TextEncoder().encode('fixture');
+    assetFetches++;
+    const adminer = sources.entries.find(entry => entry.name === 'Adminer');
+    const value = String(url).endsWith('/package.yml') ? new TextEncoder().encode(adminer.packageYaml)
+      : String(url).endsWith('/lzc-manifest.yml') ? new TextEncoder().encode(adminer.manifestYaml)
+      : String(url).endsWith('.png') ? new Uint8Array([137,80,78,71,13,10,26,10])
+      : new TextEncoder().encode('fixture');
     return { ok: true, arrayBuffer: async () => value.buffer };
   }
   throw Error(`Unexpected request ${url}`);
@@ -39,6 +50,7 @@ globalThis.setTimeout = callback => callback();
 await import('../web/app.js');
 await elements.get('query').oninput();
 assert.equal(elements.get('results').children.length, 3);
+assert.equal(assetFetches, 0);
 elements.get('query').value = '不存在的项目';
 await elements.get('query').oninput();
 assert.equal(elements.get('results').children.length, 0);
@@ -49,6 +61,7 @@ assert.equal(elements.get('results').children.length, 1);
 const row = elements.get('results').children[0];
 assert.equal(row.children[1].children[2].textContent, 'lazycat-contrib/adminer-lzcapp');
 await row.children[2].onclick();
+assert.ok(assetFetches >= 2);
 assert.equal(globalThis.downloaded, 'community.lazycat.app.adminer-v6.2.0.lpk');
 const lpk = Buffer.from(await globalThis.downloadedBlob.arrayBuffer());
 assert.ok(lpk.includes('deploy_params.yml'));
