@@ -43,7 +43,9 @@ try {
   assert.deepEqual(outer.stdout.trim().split('\n'), ['package.yml', 'manifest.yml', 'content.tar']);
   const nested = spawnSync('tar', ['xOf', path, 'content.tar']);
   assert.equal(nested.status, 0, nested.stderr?.toString());
-  const content = spawnSync('tar', ['tf', '-'], { input: nested.stdout, encoding: 'utf8' });
+  const contentPath = join(directory, 'content.tar');
+  writeFileSync(contentPath, nested.stdout);
+  const content = spawnSync('tar', ['tf', contentPath], { encoding: 'utf8' });
   assert.equal(content.status, 0, content.stderr);
   assert.ok(content.stdout.includes('./dist/index.html'));
   console.log('Wasm LPK v2 tar smoke test passed');
