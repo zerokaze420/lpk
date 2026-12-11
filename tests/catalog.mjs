@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 
 process.env.GH_TOKEN = 'fixture';
 process.env.LPK_INDEX_SKIP_LINT = '1';
+process.env.LPK_INDEX_SEARCH_INTERVAL_MS = '0';
 const { collect, entryFromFiles } = await import('../tools/catalog.mjs');
 const packageYaml = 'package: community.lazycat.app.adminer\nversion: 6.2.0\nname: Adminer\n';
 const manifestYaml = 'application:\n  subdomain: adminer\nservices:\n  adminer:\n    image: docker.io/library/adminer:latest\n';
@@ -15,10 +16,17 @@ assert.equal(entryFromFiles({ repo: 'lazycat-contrib/adminer-lzcapp', rev: 'a'.r
 assert.equal(entryFromFiles({ repo: 'lazycat-contrib/adminer-lzcapp', rev: 'a'.repeat(40), stars: 1, packageYaml, manifestYaml, buildYaml: buildYaml + 'buildscript: npm run build\n', tree }), null);
 let activeTrees = 0;
 let peakTrees = 0;
+let splitSearches = 0;
 globalThis.fetch = async (url, options) => {
   const path = String(url);
   let data;
-  if (path.includes('/search/repositories')) data = { items: [] };
+  if (path.includes('/search/repositories')) {
+    const query = new URL(path).searchParams.get('q');
+    const fullWindow = `lazycat in:name created:2008-01-01..${new Date().toISOString().slice(0, 10)}`;
+    if (query.includes('created:')) splitSearches++;
+    if (query === 'lazycat in:name' || query === fullWindow) data = { items: [], total_count: 1001 };
+    else data = { items: [], total_count: 0 };
+  }
   else if (path.endsWith('/graphql')) {
     const entries = {};
     for (const match of JSON.parse(options.body).query.matchAll(/r(\d+): repository\(owner:"([^"]+)",name:"([^"]+)"\)/g)) {
@@ -42,6 +50,7 @@ globalThis.fetch = async (url, options) => {
 const catalog = await collect();
 assert.equal(catalog.count, 3);
 assert.equal(peakTrees, 3);
+assert.equal(splitSearches, 3);
 assert.equal(catalog.entries[0].id, 'community.lazycat.app.adminer');
 assert.equal(catalog.entries[0].deployParamsUrl?.includes('/lzc-deploy-params.yml'), true);
 console.log('Repository discovery and LPK v2 filtering test passed');

@@ -6,13 +6,14 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const queries = ['lazycat lpk', 'lzcapp', 'topic:lazycat', 'topic:lzcapp', 'topic:lazycat-app'];
+const queries = ['lazycat lpk', 'lzcapp', 'topic:lazycat', 'topic:lzcapp', 'topic:lazycat-app', 'lazycat in:name', 'lpk in:name'];
 const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN || '';
 const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'browser-lpk-indexer' };
 if (token) headers.Authorization = `Bearer ${token}`;
 const MAX_CONTENT_BYTES = 20 * 1024 * 1024;
 const MAX_CONTENT_FILES = 100;
-const MAX_CANDIDATES = 1500;
+const MAX_CANDIDATES = 5000;
+const SEARCH_INTERVAL_MS = Number(process.env.LPK_INDEX_SEARCH_INTERVAL_MS ?? 2100);
 
 async function github(path, options = {}) {
   const url = `https://api.github.com${path}`;
@@ -110,18 +111,47 @@ function passesIndexLint(entry) {
 
 async function searchCandidates() {
   const candidates = new Map();
-  for (const query of queries) {
+  let lastSearch = 0;
+  const day = 24 * 60 * 60 * 1000;
+  const date = value => new Date(value).toISOString().slice(0, 10);
+  async function searchPage(query, page) {
+    const wait = SEARCH_INTERVAL_MS - (Date.now() - lastSearch);
+    if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
+    lastSearch = Date.now();
+    return github(`/search/repositories?q=${encodeURIComponent(query)}&per_page=100&page=${page}`);
+  }
+  async function searchSlice(query, from = 0, to = 0) {
+    const sliced = from ? `${query} created:${date(from)}..${date(to)}` : query;
+    const first = await searchPage(sliced, 1);
+    if ((first.total_count || 0) > 1000 && from < to) {
+      const middle = from + Math.floor((to - from) / day / 2) * day;
+      await searchSlice(query, from, middle);
+      await searchSlice(query, middle + day, to);
+      return;
+    }
+    if ((first.total_count || 0) > 1000 && !from) {
+      await searchSlice(query, Date.UTC(2008, 0, 1), Math.floor(Date.now() / day) * day);
+      return;
+    }
+    if (first.incomplete_results || (first.total_count || 0) > 1000) console.error(`GitHub search may be incomplete: ${sliced}`);
+    let data = first;
     for (let page = 1; page <= 10; page++) {
-      const data = await github(`/search/repositories?q=${encodeURIComponent(query)}&per_page=100&page=${page}`);
       for (const item of data.items || []) candidates.set(item.full_name.toLowerCase(), { repo: item.full_name, stars: item.stargazers_count || 0 });
       if ((data.items || []).length < 100) break;
+      if (page < 10) data = await searchPage(sliced, page + 1);
     }
+    console.error(`discovered ${candidates.size} candidates after ${sliced}`);
+  }
+  for (const query of queries) {
+    await searchSlice(query);
   }
   for (const line of readFileSync(new URL('./manual.txt', import.meta.url), 'utf8').split('\n')) {
     const repo = line.trim();
     if (repo && !repo.startsWith('#') && /^[\w.-]+\/[\w.-]+$/.test(repo)) candidates.set(repo.toLowerCase(), { repo, stars: 0 });
   }
-  return [...candidates.values()].sort((a, b) => b.stars - a.stars).slice(0, MAX_CANDIDATES);
+  const sorted = [...candidates.values()].sort((a, b) => b.stars - a.stars);
+  if (sorted.length > MAX_CANDIDATES) console.error(`candidate limit ${MAX_CANDIDATES} dropped ${sorted.length - MAX_CANDIDATES} repositories`);
+  return sorted.slice(0, MAX_CANDIDATES);
 }
 
 async function blobs(batch) {
