@@ -8,30 +8,20 @@
 </head>
 <body>
   <main>
-    <header><span class="eyebrow">LOCAL BUILD · LPK V2</span><h1>浏览器里制作 LPK</h1><p>搜索镜像，填写运行参数，直接在本机生成 LPK。镜像以远程地址引用，不写入安装包。</p></header>
+    <header><span class="eyebrow">LOCAL BUILD · LPK V2</span><h1>输入应用名，生成 LPK</h1><p>浏览器搜索 Docker 镜像、读取镜像端口，并在本地用 Rust/Wasm 打包。镜像保持远程引用。</p></header>
     <section class="card">
-      <h2><span>01</span> 选择 Docker 镜像</h2>
-      <div class="row"><input id="query" type="search" placeholder="搜索 Docker Hub，如 nginx、fzakaria"><button id="search" type="button">搜索</button></div>
-      <div id="results" class="results" aria-live="polite"></div>
-      <label>镜像地址 <small>可直接输入完整地址</small><input id="image" value="docker.io/library/nginx:stable" spellcheck="false"></label>
-      <div class="grid"><label>容器端口<input id="port" type="number" min="1" max="65535" value="80"></label><label>访问子域名<input id="subdomain" value="myapp" spellcheck="false"></label></div>
-    </section>
-    <section class="card">
-      <h2><span>02</span> 应用信息</h2>
-      <div class="grid"><label>包 ID<input id="packageId" value="cloud.lazycat.app.myapp" spellcheck="false"></label><label>版本<input id="version" value="1.0.0" spellcheck="false"></label></div>
-      <label>应用名称<input id="appName" value="My App"></label>
-      <label>应用图标 PNG，可选<input id="icon" type="file" accept="image/png"></label>
-      <label>静态文件目录，可选<input id="content" type="file" webkitdirectory multiple></label>
-    </section>
-    <section class="card">
-      <h2><span>03</span> 检查配置</h2>
-      <p class="hint">镜像端口决定入口路由。可直接编辑下方 v2 配置；修改表单后点击“重新生成”。</p>
-      <button id="generate" type="button" class="secondary">重新生成配置</button>
-      <div class="grid editors"><label>package.yml<textarea id="packageYaml" spellcheck="false"></textarea></label><label>manifest.yml<textarea id="manifestYaml" spellcheck="false"></textarea></label></div>
-      <button id="build" type="button" class="primary">生成并下载 LPK</button>
+      <h2>应用名称</h2>
+      <label for="appName">名称</label>
+      <div class="row"><input id="appName" value="nginx" autocomplete="off" placeholder="例如 nginx"><button id="build" type="button" class="primary">搜索并打包</button></div>
       <p id="status" role="status"></p>
     </section>
-    <footer>所有文件在浏览器本地处理。Docker Hub 搜索取决于其公开 API 的跨域策略；可随时手动输入镜像地址。</footer>
+    <section class="card" id="details" hidden>
+      <h2>打包结果</h2>
+      <dl><div><dt>镜像</dt><dd id="resolvedImage"></dd></div><div><dt>端口</dt><dd id="resolvedPort"></dd></div><div><dt>包 ID</dt><dd id="resolvedId"></dd></div></dl>
+      <p class="hint">Docker Hub 镜像可用于发现项目。应用商店发布前，需将镜像推送到 registry.lazycat.cloud 并更新 LPK 中的地址。</p>
+      <details><summary>查看生成的 v2 配置</summary><div class="grid editors"><pre id="packageYaml"></pre><pre id="manifestYaml"></pre></div></details>
+    </section>
+    <footer>仅需应用名。端口无法从镜像元数据确定时会给出原因；Docker Hub 和镜像仓库的跨域访问由对方服务决定。</footer>
   </main>
   <script type="module" src="./app.js"></script>
 </body>

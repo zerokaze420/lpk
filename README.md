@@ -1,6 +1,6 @@
 # 浏览器 LPK v2 打包器
 
-纯前端工具：Docker Hub 搜索或手动输入远程镜像地址，填写端口和应用信息，由 Rust/Wasm 在浏览器本地生成 LPK v2。没有应用服务器，也不下载或内嵌容器镜像。
+纯前端工具：只输入应用名称，浏览器搜索 Docker Hub、读取镜像配置中的端口，由 Rust/Wasm 在本地生成 LPK v2。没有应用服务器，也不下载或内嵌容器镜像。
 
 ## 在线使用
 
@@ -28,10 +28,10 @@ python3 -m http.server 8000 --directory web
 - `icon.png`：可选。
 - `content.tar`：选择本地静态文件目录时生成。
 
-`content.tar` 中的路径相对于选择的目录。此工具不执行 `buildscript`、Dockerfile 或镜像构建。镜像需要由目标微服自行拉取；请根据镜像文档确认端口、环境变量、挂载和入口路由。界面允许编辑生成的 YAML。
+当前单输入模式只生成 `package.yml` 和 `manifest.yml`，不生成 `content.tar`。此工具不执行 `buildscript`、Dockerfile 或镜像构建。浏览器从 OCI 镜像配置的 `ExposedPorts` 选择 HTTP 端口；镜像未声明明确端口时会停止并说明原因。镜像需要由目标微服自行拉取；实际运行可能仍需镜像文档中的环境变量和挂载。
 
 ## 性能与限制
 
-搜索使用 Docker Hub 公开 API，受浏览器跨域策略和服务可用性影响，始终可以手动输入镜像。打包运行在 Worker 内，不阻塞界面。当前实现将输入文件和生成的 tar 保存在内存中，输入总量限制为 512 MiB；较大的静态目录应使用本地 `lzc-cli` 打包。处理时间与本地文件总量线性相关，远程镜像大小不影响打包时间。
+搜索使用 Docker Hub 公开 API，端口读取使用 Docker Registry API；两者受浏览器跨域策略和服务可用性影响。打包运行在 Worker 内，不阻塞界面。LPK 只包含 YAML，远程镜像大小不影响打包时间。
 
 本机 `lzc-cli project lint` 对 Docker Hub 镜像给出商店发布警告：`application.image` 必须以 `registry.lazycat.cloud` 开头。Docker Hub 搜索适合发现镜像；发布到应用商店前，需要将镜像推送到懒猫镜像仓库并在配置中改为该仓库地址。本项目只制作 LPK；具体远程镜像地址是否被目标微服接受，需要在目标设备上安装验证。

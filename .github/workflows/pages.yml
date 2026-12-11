@@ -30,7 +30,9 @@ jobs:
       - name: Build WebAssembly
         run: cargo build --release --locked --target wasm32-unknown-unknown
       - name: Test browser package format
-        run: node tests/smoke.mjs
+        run: |
+          node tests/smoke.mjs
+          node tests/ui.mjs
       - name: Assemble site
         run: |
           mkdir -p dist
