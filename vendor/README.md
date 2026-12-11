@@ -1,0 +1,1 @@
+`yaml-rust` 0.4.5 and `linked-hash-map` 0.5.6 are vendored from their crates.io releases so the native catalog validator can build offline. Each directory retains its upstream MIT and Apache 2.0 license files. The browser Wasm packer does not link either crate.

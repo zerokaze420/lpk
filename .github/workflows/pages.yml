@@ -37,6 +37,10 @@ jobs:
         run: cargo test --locked
       - name: Build WebAssembly
         run: cargo build --release --locked --target wasm32-unknown-unknown
+      - name: Build and test Rust catalog validator
+        run: |
+          cargo test --locked --features native-lint --bin catalog-lint
+          cargo build --release --locked --features native-lint --bin catalog-lint
       - name: Test browser package format
         run: |
           node tests/catalog.mjs

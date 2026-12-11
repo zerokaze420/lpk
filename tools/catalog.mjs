@@ -17,12 +17,18 @@ const MAX_CANDIDATES = 1500;
 async function github(path, options = {}) {
   const url = `https://api.github.com${path}`;
   for (let attempt = 0; attempt < 3; attempt++) {
-    const response = await fetch(url, { ...options, headers: { ...headers, ...options.headers } });
-    if (response.status === 403 || response.status === 429 || response.status >= 500) {
-      if (attempt < 2) { await new Promise(resolve => setTimeout(resolve, (attempt + 1) * 2000)); continue; }
+    try {
+      const response = await fetch(url, { ...options, headers: { ...headers, ...options.headers }, signal: AbortSignal.timeout(30_000) });
+      if (response.status === 403 || response.status === 429 || response.status >= 500) {
+        if (attempt < 2) { await new Promise(resolve => setTimeout(resolve, (attempt + 1) * 2000)); continue; }
+      }
+      if (!response.ok) throw Error(`${response.status} ${url}`);
+      return response.json();
+    } catch (error) {
+      if (attempt === 2 || /^\d{3} https:\/\//.test(error.message)) throw error;
+      console.error(`retry ${attempt + 1}/2 ${path}: ${error.message}`);
+      await new Promise(resolve => setTimeout(resolve, (attempt + 1) * 2000));
     }
-    if (!response.ok) throw Error(`${response.status} ${url}`);
-    return response.json();
   }
 }
 
@@ -80,7 +86,6 @@ export function entryFromFiles({ repo, rev, stars, packageYaml, manifestYaml, bu
 }
 
 function passesLzcLint(entry) {
-  if (process.env.LPK_INDEX_SKIP_LINT === '1') return true;
   const dir = mkdtempSync(join(tmpdir(), 'lpk-index-'));
   try {
     writeFileSync(join(dir, 'package.yml'), entry.packageYaml);
@@ -90,6 +95,17 @@ function passesLzcLint(entry) {
     if (result.error) throw result.error;
     return result.status === 0;
   } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+function passesIndexLint(entry) {
+  if (process.env.LPK_INDEX_SKIP_LINT === '1') return true;
+  const binary = fileURLToPath(new URL('../target/release/catalog-lint', import.meta.url));
+  const input = Buffer.concat([Buffer.from(entry.packageYaml), Buffer.from([0]), Buffer.from(entry.manifestYaml)]);
+  const result = spawnSync(binary, [], { input, encoding: 'utf8', timeout: 2_000 });
+  if (!result.error && result.status === 0) return true;
+  if (!result.error && result.status === 1) return false;
+  console.error(`lzc-cli fallback for ${entry.repo}: ${result.error?.message || result.stderr.trim()}`);
+  return passesLzcLint(entry);
 }
 
 async function searchCandidates() {
@@ -125,18 +141,28 @@ export async function collect() {
   for (let start = 0; start < candidates.length; start += 30) {
     const batch = candidates.slice(start, start + 30);
     const result = await blobs(batch);
-    for (let index = 0; index < batch.length; index++) {
-      const source = result[`r${index}`];
-      if (!source?.package?.text || !source?.manifest?.text) continue;
-      const rev = source.defaultBranchRef?.target?.oid;
-      if (!rev) continue;
-      try {
-        const tree = await github(`/repos/${batch[index].repo}/git/trees/${rev}?recursive=1`);
-        if (tree.truncated) continue;
-        const entry = entryFromFiles({ ...batch[index], rev, packageYaml: source.package.text, manifestYaml: source.manifest.text, buildYaml: source.build?.text || '', tree: tree.tree });
-        if (entry && passesLzcLint(entry)) catalog.push(entry);
-      } catch (error) { console.error(`skip ${batch[index].repo}: ${error.message}`); }
-    }
+    const entries = new Array(batch.length);
+    const concurrency = Math.min(5, batch.length);
+    let processed = 0;
+    await Promise.all(Array.from({ length: concurrency }, async (_, worker) => {
+      for (let index = worker; index < batch.length; index += concurrency) {
+        try {
+          const source = result[`r${index}`];
+          if (!source?.package?.text || !source?.manifest?.text) continue;
+          const rev = source.defaultBranchRef?.target?.oid;
+          if (!rev) continue;
+          const tree = await github(`/repos/${batch[index].repo}/git/trees/${rev}?recursive=1`);
+          if (tree.truncated) continue;
+          const entry = entryFromFiles({ ...batch[index], rev, packageYaml: source.package.text, manifestYaml: source.manifest.text, buildYaml: source.build?.text || '', tree: tree.tree });
+          if (entry && passesIndexLint(entry)) entries[index] = entry;
+        } catch (error) { console.error(`skip ${batch[index].repo}: ${error.message}`); }
+        finally {
+          processed++;
+          if (processed % 5 === 0) console.error(`processing ${start + processed}/${candidates.length}; indexed ${catalog.length + entries.filter(Boolean).length}`);
+        }
+      }
+    }));
+    catalog.push(...entries.filter(Boolean));
     console.error(`checked ${Math.min(start + 30, candidates.length)}/${candidates.length}; indexed ${catalog.length}`);
   }
   catalog.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));

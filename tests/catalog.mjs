@@ -13,6 +13,8 @@ const tree = [
 ];
 assert.equal(entryFromFiles({ repo: 'lazycat-contrib/adminer-lzcapp', rev: 'a'.repeat(40), stars: 1, packageYaml, manifestYaml, buildYaml, tree }).contentFiles.length, 1);
 assert.equal(entryFromFiles({ repo: 'lazycat-contrib/adminer-lzcapp', rev: 'a'.repeat(40), stars: 1, packageYaml, manifestYaml, buildYaml: buildYaml + 'buildscript: npm run build\n', tree }), null);
+let activeTrees = 0;
+let peakTrees = 0;
 globalThis.fetch = async (url, options) => {
   const path = String(url);
   let data;
@@ -21,18 +23,25 @@ globalThis.fetch = async (url, options) => {
     const entries = {};
     for (const match of JSON.parse(options.body).query.matchAll(/r(\d+): repository\(owner:"([^"]+)",name:"([^"]+)"\)/g)) {
       const repo = `${match[2]}/${match[3]}`;
-      entries[`r${match[1]}`] = repo.endsWith('/adminer-lzcapp') ? {
+      entries[`r${match[1]}`] = {
         defaultBranchRef: { target: { oid: 'a'.repeat(40) } },
         package: { text: packageYaml }, manifest: { text: manifestYaml }, build: { text: buildYaml },
-      } : null;
+      };
     }
     data = { data: entries };
-  } else if (path.includes('/git/trees/')) data = { truncated: false, tree };
+  } else if (path.includes('/git/trees/')) {
+    activeTrees++;
+    peakTrees = Math.max(peakTrees, activeTrees);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    activeTrees--;
+    data = { truncated: false, tree };
+  }
   else throw Error(`Unexpected API call ${path}`);
   return { ok: true, status: 200, json: async () => data };
 };
 const catalog = await collect();
-assert.equal(catalog.count, 1);
+assert.equal(catalog.count, 3);
+assert.equal(peakTrees, 3);
 assert.equal(catalog.entries[0].id, 'community.lazycat.app.adminer');
 assert.equal(catalog.entries[0].deployParamsUrl?.includes('/lzc-deploy-params.yml'), true);
 console.log('Repository discovery and LPK v2 filtering test passed');

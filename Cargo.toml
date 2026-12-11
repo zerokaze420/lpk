@@ -6,6 +6,20 @@ edition = "2021"
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[[bin]]
+name = "catalog-lint"
+path = "src/bin/catalog_lint.rs"
+required-features = ["native-lint"]
+
+[features]
+native-lint = ["dep:yaml-rust"]
+
+[dependencies]
+yaml-rust = { path = "vendor/yaml-rust", optional = true }
+
+[patch.crates-io]
+linked-hash-map = { path = "vendor/linked-hash-map" }
+
 [profile.release]
 opt-level = "z"
 lto = true
