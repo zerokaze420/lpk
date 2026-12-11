@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const queries = ['lazycat lpk', 'lzcapp', 'topic:lazycat', 'topic:lzcapp', 'topic:lazycat-app', 'lazycat in:name', 'lpk in:name'];
+const queries = ['lazycat lpk', 'lzcapp', 'lzc-app in:name', '懒猫微服', '懒猫应用', 'topic:lazycat', 'topic:lzcapp', 'topic:lazycat-app'];
 const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN || '';
 const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'browser-lpk-indexer' };
 if (token) headers.Authorization = `Bearer ${token}`;

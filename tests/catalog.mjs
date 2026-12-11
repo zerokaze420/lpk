@@ -22,9 +22,9 @@ globalThis.fetch = async (url, options) => {
   let data;
   if (path.includes('/search/repositories')) {
     const query = new URL(path).searchParams.get('q');
-    const fullWindow = `lazycat in:name created:2008-01-01..${new Date().toISOString().slice(0, 10)}`;
+    const fullWindow = `lzc-app in:name created:2008-01-01..${new Date().toISOString().slice(0, 10)}`;
     if (query.includes('created:')) splitSearches++;
-    if (query === 'lazycat in:name' || query === fullWindow) data = { items: [], total_count: 1001 };
+    if (query === 'lzc-app in:name' || query === fullWindow) data = { items: [], total_count: 1001 };
     else data = { items: [], total_count: 0 };
   }
   else if (path.endsWith('/graphql')) {
