@@ -22,36 +22,45 @@ function rank(entry, query) {
 }
 
 async function search() {
-  const query = $('query').value.trim().toLocaleLowerCase();
-  $('resultsCard').hidden = true;
-  if (!query) { status('请输入应用名、包 ID 或仓库关键词', true); return; }
-  $('search').disabled = true;
   try {
-    status('正在搜索 LPK v2 项目索引…');
     const data = await catalog();
-    const matches = data.entries.map(entry => ({ entry, score: rank(entry, query) })).filter(item => item.score)
-      .sort((a, b) => b.score - a.score || (b.entry.stars || 0) - (a.entry.stars || 0));
+    const query = $('query').value.trim().toLocaleLowerCase();
+    const matches = query
+      ? data.entries.map(entry => ({ entry, score: rank(entry, query) })).filter(item => item.score)
+        .sort((a, b) => b.score - a.score || (b.entry.stars || 0) - (a.entry.stars || 0))
+      : data.entries.map(entry => ({ entry }));
     const results = $('results'); results.replaceChildren();
-    for (const { entry } of matches.slice(0, 50)) results.append(resultRow(entry));
-    $('resultCount').textContent = `${matches.length} 个匹配${matches.length > 50 ? '，显示前 50 个' : ''}`;
-    $('resultsCard').hidden = false;
-    status(matches.length ? `索引中共有 ${data.entries.length} 个可打包项目` : '没有找到匹配的 LPK v2 项目');
+    for (const { entry } of matches) results.append(resultRow(entry));
+    $('listTitle').textContent = query ? '搜索结果' : '全部应用';
+    $('resultCount').textContent = query ? `${matches.length} 个结果` : `${data.entries.length} 个应用`;
+    status(query && !matches.length ? '没有找到匹配的 LPK v2 项目' : '');
   } catch (error) { status(error.message, true); }
-  finally { $('search').disabled = false; }
 }
 
 function resultRow(entry) {
   const row = document.createElement('article'); row.className = 'catalog-row';
-  const info = document.createElement('div');
-  const title = document.createElement('h3'); title.textContent = `${entry.name}  ·  ${entry.version}`;
+  const icon = document.createElement('span'); icon.className = 'app-icon';
+  icon.textContent = entry.name?.[0]?.toLocaleUpperCase() || 'L';
+  if (entry.iconUrl) {
+    const image = document.createElement('img');
+    image.src = entry.iconUrl; image.alt = ''; image.loading = 'lazy';
+    image.onerror = () => image.remove();
+    icon.append(image);
+  }
+  const info = document.createElement('div'); info.className = 'app-info';
+  const title = document.createElement('div'); title.className = 'app-title';
+  const name = document.createElement('h3'); name.textContent = entry.name;
+  const version = document.createElement('span'); version.textContent = entry.version;
+  title.append(name, version);
   const id = document.createElement('div'); id.className = 'package-id'; id.textContent = entry.id;
   const source = document.createElement('a');
+  source.className = 'source-link';
   source.href = `https://github.com/${entry.repo}/tree/${entry.rev}`;
   source.target = '_blank'; source.rel = 'noopener noreferrer'; source.textContent = entry.repo;
   info.append(title, id, source);
-  const button = document.createElement('button'); button.type = 'button'; button.textContent = '下载 LPK';
+  const button = document.createElement('button'); button.type = 'button'; button.className = 'download'; button.textContent = '下载 LPK';
   button.onclick = () => download(entry, button);
-  row.append(info, button);
+  row.append(icon, info, button);
   return row;
 }
 
@@ -109,5 +118,6 @@ async function download(entry, button) {
   finally { button.disabled = false; }
 }
 
-$('search').onclick = search;
-$('query').onkeydown = event => { if (event.key === 'Enter') search(); };
+$('query').oninput = search;
+status('正在加载应用索引…');
+search();

@@ -3,22 +3,25 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>LPK v2 浏览器打包器</title>
+  <title>LPK 应用索引</title>
   <link rel="stylesheet" href="./style.css">
 </head>
 <body>
   <main>
-    <header><span class="eyebrow">LPK V2 · BROWSER BUILD</span><h1>搜索应用，下载 LPK</h1><p>查找公开的 LPK v2 项目。点击下载时，浏览器读取固定版本的项目文件，由 Rust/Wasm 在本地打包。</p></header>
-    <section class="card">
-      <label for="query">搜索应用名、包 ID 或仓库</label>
-      <div class="row"><input id="query" type="search" autocomplete="off" placeholder="例如 Adminer"><button id="search" type="button" class="primary">搜索</button></div>
-      <p id="status" role="status"></p>
-    </section>
-    <section class="card" id="resultsCard" hidden>
-      <h2>搜索结果 <small id="resultCount"></small></h2>
+    <header class="topbar">
+      <div class="brand"><span class="brand-mark">L</span><span>LPK 应用索引</span></div>
+      <span class="topbar-note">LPK v2 · 浏览器打包</span>
+    </header>
+    <section class="directory" aria-label="应用列表">
+      <h1>发现应用</h1>
+      <div class="search-field">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.6"/><path d="m16 16 4.4 4.4"/></svg>
+        <input id="query" type="search" autocomplete="off" aria-label="搜索应用" placeholder="搜索应用名、包 ID 或仓库">
+      </div>
+      <div class="list-heading"><h2 id="listTitle">全部应用</h2><span id="resultCount"></span></div>
+      <p id="status" role="status" aria-live="polite"></p>
       <div id="results" class="catalog-results"></div>
     </section>
-    <footer>索引由 GitHub Actions 定时生成；搜索和 LPK 打包在浏览器完成。包内引用项目原有的远程镜像，不嵌入镜像。</footer>
   </main>
   <script type="module" src="./app.js"></script>
 </body>

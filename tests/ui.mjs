@@ -9,8 +9,7 @@ function element(tag = 'div') {
   };
 }
 const elements = new Map();
-for (const id of ['query','search','status','resultsCard','resultCount','results']) elements.set(id, element());
-elements.get('resultsCard').hidden = true;
+for (const id of ['query','status','listTitle','resultCount','results']) elements.set(id, element());
 globalThis.document = { getElementById: id => elements.get(id), createElement: element };
 const catalog = JSON.parse(readFileSync('web/catalog.json', 'utf8'));
 globalThis.fetch = async url => {
@@ -38,16 +37,18 @@ const originalCreate = URL.createObjectURL;
 URL.createObjectURL = blob => { globalThis.downloadedBlob = blob; return 'blob:test'; };
 globalThis.setTimeout = callback => callback();
 await import('../web/app.js');
+await elements.get('query').oninput();
+assert.equal(elements.get('results').children.length, 3);
 elements.get('query').value = '不存在的项目';
-await elements.get('search').onclick();
+await elements.get('query').oninput();
 assert.equal(elements.get('results').children.length, 0);
 assert.match(elements.get('status').textContent, /没有找到/);
 elements.get('query').value = 'Adminer';
-await elements.get('search').onclick();
+await elements.get('query').oninput();
 assert.equal(elements.get('results').children.length, 1);
 const row = elements.get('results').children[0];
-assert.equal(row.children[0].children[2].textContent, 'lazycat-contrib/adminer-lzcapp');
-await row.children[1].onclick();
+assert.equal(row.children[1].children[2].textContent, 'lazycat-contrib/adminer-lzcapp');
+await row.children[2].onclick();
 assert.equal(globalThis.downloaded, 'community.lazycat.app.adminer-v6.2.0.lpk');
 const lpk = Buffer.from(await globalThis.downloadedBlob.arrayBuffer());
 assert.ok(lpk.includes('deploy_params.yml'));
