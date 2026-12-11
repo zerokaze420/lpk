@@ -142,12 +142,22 @@ pub fn pack(data: &[u8]) -> Result<Vec<u8>, String> {
     if count > 100_000 { return Err("文件数量过多".into()); }
     let mut files = Vec::with_capacity(count);
     for _ in 0..count { files.push((reader.text()?, reader.bytes()?)); }
+    let extra_count = if reader.pos < data.len() { reader.u32()? } else { 0 };
+    if extra_count > 2 { return Err("额外文件数量过多".into()); }
+    let mut extras = Vec::with_capacity(extra_count);
+    for _ in 0..extra_count {
+        let name = reader.text()?;
+        if name != "deploy_params.yml" && name != "compose.override.yml" { return Err(format!("不支持的根目录文件: {name}")); }
+        if extras.iter().any(|(existing, _)| *existing == name) { return Err(format!("重复的根目录文件: {name}")); }
+        extras.push((name, reader.bytes()?));
+    }
     if reader.pos != data.len() { return Err("输入含多余数据".into()); }
     validate(package, manifest, icon, &files)?;
     let mut outer = Vec::new();
     append(&mut outer, "package.yml", package.as_bytes(), false)?;
     append(&mut outer, "manifest.yml", manifest.as_bytes(), false)?;
     if !icon.is_empty() { append(&mut outer, "icon.png", icon, false)?; }
+    for (name, bytes) in extras { append(&mut outer, name, bytes, false)?; }
     if !files.is_empty() {
         let mut content = Vec::new();
         append(&mut content, "./", &[], true)?;

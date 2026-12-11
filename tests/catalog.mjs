@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+
+process.env.GH_TOKEN = 'fixture';
+process.env.LPK_INDEX_SKIP_LINT = '1';
+const { collect, entryFromFiles } = await import('../tools/catalog.mjs');
+const packageYaml = 'package: community.lazycat.app.adminer\nversion: 6.2.0\nname: Adminer\n';
+const manifestYaml = 'application:\n  subdomain: adminer\nservices:\n  adminer:\n    image: docker.io/library/adminer:latest\n';
+const buildYaml = 'manifest: ./lzc-manifest.yml\nicon: ./icon.png\ncontentdir: ./content\n';
+const tree = [
+  { path: 'icon.png', type: 'blob', mode: '100644', size: 100 },
+  { path: 'content/licenses/LICENSE', type: 'blob', mode: '100644', size: 100 },
+  { path: 'lzc-deploy-params.yml', type: 'blob', mode: '100644', size: 100 },
+];
+assert.equal(entryFromFiles({ repo: 'lazycat-contrib/adminer-lzcapp', rev: 'a'.repeat(40), stars: 1, packageYaml, manifestYaml, buildYaml, tree }).contentFiles.length, 1);
+assert.equal(entryFromFiles({ repo: 'lazycat-contrib/adminer-lzcapp', rev: 'a'.repeat(40), stars: 1, packageYaml, manifestYaml, buildYaml: buildYaml + 'buildscript: npm run build\n', tree }), null);
+globalThis.fetch = async (url, options) => {
+  const path = String(url);
+  let data;
+  if (path.includes('/search/repositories')) data = { items: [] };
+  else if (path.endsWith('/graphql')) {
+    const entries = {};
+    for (const match of JSON.parse(options.body).query.matchAll(/r(\d+): repository\(owner:"([^"]+)",name:"([^"]+)"\)/g)) {
+      const repo = `${match[2]}/${match[3]}`;
+      entries[`r${match[1]}`] = repo.endsWith('/adminer-lzcapp') ? {
+        defaultBranchRef: { target: { oid: 'a'.repeat(40) } },
+        package: { text: packageYaml }, manifest: { text: manifestYaml }, build: { text: buildYaml },
+      } : null;
+    }
+    data = { data: entries };
+  } else if (path.includes('/git/trees/')) data = { truncated: false, tree };
+  else throw Error(`Unexpected API call ${path}`);
+  return { ok: true, status: 200, json: async () => data };
+};
+const catalog = await collect();
+assert.equal(catalog.count, 1);
+assert.equal(catalog.entries[0].id, 'community.lazycat.app.adminer');
+assert.equal(catalog.entries[0].deployParamsUrl?.includes('/lzc-deploy-params.yml'), true);
+console.log('Repository discovery and LPK v2 filtering test passed');

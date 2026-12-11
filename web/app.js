@@ -1,122 +1,113 @@
 const $ = id => document.getElementById(id);
 const status = (message, error = false) => { $('status').textContent = message; $('status').className = error ? 'error' : ''; };
-const quote = value => JSON.stringify(String(value));
-const request = async (url, options) => {
-  const response = await fetch(url, options);
-  if (!response.ok) throw Error(`${new URL(url).hostname} 返回 HTTP ${response.status}`);
-  return response.json();
-};
+let catalogPromise;
 
-function slugify(value) {
-  const slug = value.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-  if (!slug) {
-    const hash = Array.from(new TextEncoder().encode(value)).reduce((value, byte) => Math.imul(value ^ byte, 16777619) >>> 0, 2166136261);
-    return `app-${hash.toString(16)}`;
-  }
-  return /^[a-z]/.test(slug) ? slug : `app-${slug}`;
-}
-
-async function findImage(name) {
-  status('正在搜索 Docker Hub…');
-  const search = await request(`https://hub.docker.com/v2/search/repositories/?query=${encodeURIComponent(name)}&page_size=25`);
-  const results = (search.results || []).map(item => ({
-    name: item.repo_name || item.name,
-    stars: item.star_count || 0,
-    official: item.is_official || false,
-  })).filter(item => item.name);
-  if (!results.length) throw Error(`Docker Hub 没有找到“${name}”对应的镜像`);
-  const query = name.toLowerCase().trim();
-  results.sort((a, b) => {
-    const score = item => (item.name.toLowerCase() === query ? 10000 : 0) +
-      (item.name.toLowerCase() === `library/${query}` ? 10000 : 0) +
-      (item.official ? 1000 : 0) + Math.min(item.stars, 999);
-    return score(b) - score(a);
+async function catalog() {
+  if (!catalogPromise) catalogPromise = fetch('./catalog.json').then(response => {
+    if (!response.ok) throw Error(`索引加载失败：HTTP ${response.status}`);
+    return response.json();
+  }).then(data => {
+    if (!Array.isArray(data.entries)) throw Error('索引格式无效');
+    return data;
   });
-  const repository = results[0].name.includes('/') ? results[0].name : `library/${results[0].name}`;
-  const tags = await request(`https://hub.docker.com/v2/repositories/${repository}/tags/?page_size=25`);
-  const tag = tags.results?.find(item => item.name === 'latest')?.name || tags.results?.[0]?.name;
-  if (!tag) throw Error(`镜像 ${repository} 没有可用标签`);
-  return { repository, tag, reference: `docker.io/${repository}:${tag}` };
+  return catalogPromise;
 }
 
-async function imagePort({ repository, tag }) {
-  status('正在读取镜像端口…');
-  const token = await request(`https://auth.docker.io/token?service=registry.docker.io&scope=repository:${repository}:pull`);
-  const headers = { Authorization: `Bearer ${token.token}`, Accept: [
-    'application/vnd.oci.image.index.v1+json',
-    'application/vnd.docker.distribution.manifest.list.v2+json',
-    'application/vnd.oci.image.manifest.v1+json',
-    'application/vnd.docker.distribution.manifest.v2+json',
-  ].join(', ') };
-  const base = `https://registry-1.docker.io/v2/${repository}/manifests/`;
-  let manifest = await request(base + encodeURIComponent(tag), { headers });
-  if (manifest.manifests) {
-    const target = manifest.manifests.find(item => item.platform?.os === 'linux' && item.platform?.architecture === 'amd64');
-    if (!target) throw Error('镜像缺少 linux/amd64 平台');
-    manifest = await request(base + encodeURIComponent(target.digest), { headers });
-  }
-  if (!manifest.config?.digest) throw Error('无法读取镜像配置');
-  const config = await request(`https://registry-1.docker.io/v2/${repository}/blobs/${encodeURIComponent(manifest.config.digest)}`, { headers });
-  const ports = Object.keys(config.config?.ExposedPorts || {}).filter(value => value.endsWith('/tcp')).map(value => Number(value.split('/')[0]));
-  const preferred = [80, 8080, 3000, 8000, 5000, 4173, 8081, 9000];
-  const port = preferred.find(value => ports.includes(value));
-  if (!port) throw Error(`镜像未声明常见 HTTP 端口（EXPOSE: ${ports.join(', ') || '无'}），无法自动生成可用入口`);
-  return port;
+function rank(entry, query) {
+  const fields = [entry.name, entry.id, entry.repo].filter(Boolean).map(value => value.toLocaleLowerCase());
+  if (fields.some(value => value === query)) return 100;
+  if (fields.some(value => value.split(/[./-]/).includes(query))) return 80;
+  if (fields.some(value => value.includes(query))) return 40;
+  return 0;
 }
 
-function encodeInput(packageYaml, manifestYaml) {
+async function search() {
+  const query = $('query').value.trim().toLocaleLowerCase();
+  $('resultsCard').hidden = true;
+  if (!query) { status('请输入应用名、包 ID 或仓库关键词', true); return; }
+  $('search').disabled = true;
+  try {
+    status('正在搜索 LPK v2 项目索引…');
+    const data = await catalog();
+    const matches = data.entries.map(entry => ({ entry, score: rank(entry, query) })).filter(item => item.score)
+      .sort((a, b) => b.score - a.score || (b.entry.stars || 0) - (a.entry.stars || 0));
+    const results = $('results'); results.replaceChildren();
+    for (const { entry } of matches.slice(0, 50)) results.append(resultRow(entry));
+    $('resultCount').textContent = `${matches.length} 个匹配${matches.length > 50 ? '，显示前 50 个' : ''}`;
+    $('resultsCard').hidden = false;
+    status(matches.length ? `索引中共有 ${data.entries.length} 个可打包项目` : '没有找到匹配的 LPK v2 项目');
+  } catch (error) { status(error.message, true); }
+  finally { $('search').disabled = false; }
+}
+
+function resultRow(entry) {
+  const row = document.createElement('article'); row.className = 'catalog-row';
+  const info = document.createElement('div');
+  const title = document.createElement('h3'); title.textContent = `${entry.name}  ·  ${entry.version}`;
+  const id = document.createElement('div'); id.className = 'package-id'; id.textContent = entry.id;
+  const source = document.createElement('a');
+  source.href = `https://github.com/${entry.repo}/tree/${entry.rev}`;
+  source.target = '_blank'; source.rel = 'noopener noreferrer'; source.textContent = entry.repo;
+  info.append(title, id, source);
+  const button = document.createElement('button'); button.type = 'button'; button.textContent = '下载 LPK';
+  button.onclick = () => download(entry, button);
+  row.append(info, button);
+  return row;
+}
+
+function encodeInput(entry, icon, files, extras) {
   const encoder = new TextEncoder();
-  const pieces = [encoder.encode(packageYaml), encoder.encode(manifestYaml), new Uint8Array()];
-  const total = pieces.reduce((n, piece) => n + 4 + piece.length, 4);
-  const data = new Uint8Array(total); const view = new DataView(data.buffer);
+  const pieces = [encoder.encode(entry.packageYaml), encoder.encode(entry.manifestYaml), icon];
+  for (const file of files) pieces.push(encoder.encode(file.path), file.bytes);
+  for (const file of extras) pieces.push(encoder.encode(file.path), file.bytes);
+  const total = pieces.reduce((sum, piece) => sum + 4 + piece.length, 8);
+  if (total > 64 * 1024 * 1024) throw Error('项目静态文件超过浏览器打包上限 64 MiB');
+  const input = new Uint8Array(total), view = new DataView(input.buffer);
   let offset = 0;
-  for (const piece of pieces) {
-    view.setUint32(offset, piece.length, true); offset += 4;
-    data.set(piece, offset); offset += piece.length;
-  }
-  view.setUint32(offset, 0, true);
-  return data;
+  const append = piece => { view.setUint32(offset, piece.length, true); offset += 4; input.set(piece, offset); offset += piece.length; };
+  pieces.slice(0, 3).forEach(append);
+  view.setUint32(offset, files.length, true); offset += 4;
+  pieces.slice(3, 3 + files.length * 2).forEach(append);
+  view.setUint32(offset, extras.length, true); offset += 4;
+  pieces.slice(3 + files.length * 2).forEach(append);
+  return input;
 }
 
-async function makeLpk(payload) {
-  status('Rust/Wasm 正在制作 LPK…');
+async function asset(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw Error(`项目文件下载失败：HTTP ${response.status}`);
+  return new Uint8Array(await response.arrayBuffer());
+}
+
+async function buildInWasm(input) {
   const worker = new Worker('./worker.js', { type: 'module' });
   return new Promise((resolve, reject) => {
     worker.onmessage = event => event.data.ok ? resolve(event.data.bytes) : reject(Error(event.data.error));
     worker.onerror = event => reject(Error(event.message));
-    worker.postMessage(payload.buffer, [payload.buffer]);
+    worker.postMessage(input.buffer, [input.buffer]);
   }).finally(() => worker.terminate());
 }
 
-async function build() {
-  $('build').disabled = true;
-  $('details').hidden = true;
+async function download(entry, button) {
+  button.disabled = true;
   try {
-    const name = $('appName').value.trim();
-    if (!name) throw Error('请输入应用名');
-    const slug = slugify(name);
-    const image = await findImage(name);
-    const port = await imagePort(image);
-    const id = `cloud.lazycat.app.zerokaze420.${slug}`;
-    const packageYaml = `package: ${id}\nversion: "1.0.0"\nname: ${quote(name)}\nlocales:\n  zh-CN:\n    name: ${quote(name)}\n  en-US:\n    name: ${quote(name)}\n`;
-    const manifestYaml = `application:\n  subdomain: ${slug}\n  image: ${quote(image.reference)}\n  routes:\n    - /=http://127.0.0.1:${port}\n`;
-    const bytes = await makeLpk(encodeInput(packageYaml, manifestYaml));
-    const link = document.createElement('a');
+    status(`正在读取 ${entry.repo} 的项目文件…`);
+    const [icon, ...content] = await Promise.all([
+      entry.iconUrl ? asset(entry.iconUrl) : Promise.resolve(new Uint8Array()),
+      ...(entry.contentFiles || []).map(file => asset(file.url)),
+    ]);
+    const files = (entry.contentFiles || []).map((file, index) => ({ path: file.path, bytes: content[index] }));
+    const extras = entry.deployParamsUrl ? [{ path: 'deploy_params.yml', bytes: await asset(entry.deployParamsUrl) }] : [];
+    status(`正在用 Rust/Wasm 打包 ${entry.name}…`);
+    const bytes = await buildInWasm(encodeInput(entry, icon, files, extras));
     const url = URL.createObjectURL(new Blob([bytes], { type: 'application/x-tar' }));
-    link.href = url; link.download = `${id}-v1.0.0.lpk`; link.click();
+    const link = document.createElement('a');
+    link.href = url; link.download = `${entry.id}-v${entry.version}.lpk`; link.click();
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    $('resolvedImage').textContent = image.reference;
-    $('resolvedPort').textContent = String(port);
-    $('resolvedId').textContent = id;
-    $('packageYaml').textContent = packageYaml;
-    $('manifestYaml').textContent = manifestYaml;
-    $('details').hidden = false;
-    status(`已下载 ${link.download}。`);
-  } catch (error) {
-    const network = error instanceof TypeError ? '浏览器无法直接访问镜像服务（网络或 CORS 限制）。' : error.message;
-    status(network, true);
-  } finally { $('build').disabled = false; }
+    status(`已下载 ${link.download}（${(bytes.byteLength / 1024).toFixed(1)} KiB）`);
+  } catch (error) { status(error instanceof TypeError ? '项目文件无法在浏览器中读取（网络或跨域限制）' : error.message, true); }
+  finally { button.disabled = false; }
 }
 
-$('build').onclick = build;
-$('appName').onkeydown = event => { if (event.key === 'Enter') build(); };
+$('search').onclick = search;
+$('query').onkeydown = event => { if (event.key === 'Enter') search(); };

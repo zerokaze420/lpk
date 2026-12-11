@@ -1,52 +1,56 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const elements = new Map();
-for (const id of ['appName','build','details','status','resolvedImage','resolvedPort','resolvedId','packageYaml','manifestYaml']) {
-  elements.set(id, { value: id === 'appName' ? 'nginx' : '', textContent: '', hidden: id === 'details', disabled: false, className: '' });
+function element(tag = 'div') {
+  return { tag, children: [], value: '', textContent: '', hidden: false, disabled: false, className: '',
+    append(...children) { this.children.push(...children); },
+    replaceChildren(...children) { this.children = children; },
+    click() { if (tag === 'a') globalThis.downloaded = this.download; },
+  };
 }
-globalThis.document = {
-  getElementById: id => elements.get(id),
-  createElement: () => ({ click() { globalThis.downloaded = this.download; } }),
-};
+const elements = new Map();
+for (const id of ['query','search','status','resultsCard','resultCount','results']) elements.set(id, element());
+elements.get('resultsCard').hidden = true;
+globalThis.document = { getElementById: id => elements.get(id), createElement: element };
+const catalog = JSON.parse(readFileSync('web/catalog.json', 'utf8'));
 globalThis.fetch = async url => {
-  const endpoint = String(url);
-  let body;
-  if (endpoint.includes('/v2/search/repositories/')) body = { results: [{ repo_name: 'nginx', star_count: 1000, is_official: true }] };
-  else if (endpoint.includes('/tags/')) body = { results: [{ name: 'latest' }] };
-  else if (endpoint.includes('auth.docker.io/token')) body = { token: 'test' };
-  else if (endpoint.includes('/manifests/')) body = { config: { digest: 'sha256:abc' } };
-  else if (endpoint.includes('/blobs/')) body = { config: { ExposedPorts: { '80/tcp': {} } } };
-  else throw Error(`Unexpected request ${endpoint}`);
-  return { ok: true, json: async () => body };
+  if (url === './catalog.json') return { ok: true, json: async () => catalog };
+  if (String(url).startsWith('https://raw.githubusercontent.com/')) {
+    const value = String(url).endsWith('.png') ? new Uint8Array([137,80,78,71,13,10,26,10]) : new TextEncoder().encode('fixture');
+    return { ok: true, arrayBuffer: async () => value.buffer };
+  }
+  throw Error(`Unexpected request ${url}`);
 };
 const moduleBytes = readFileSync('target/wasm32-unknown-unknown/release/browser_lpk.wasm');
 globalThis.Worker = class {
   postMessage(buffer) {
     WebAssembly.instantiate(moduleBytes).then(({ instance }) => {
-      const wasm = instance.exports;
-      const data = new Uint8Array(buffer);
-      const ptr = wasm.allocate(data.length);
+      const wasm = instance.exports, data = new Uint8Array(buffer), ptr = wasm.allocate(buffer.byteLength);
       new Uint8Array(wasm.memory.buffer, ptr, data.length).set(data);
-      wasm.build(ptr, data.length);
-      wasm.deallocate(ptr, data.length);
+      wasm.build(ptr, data.length); wasm.deallocate(ptr, data.length);
       const bytes = new Uint8Array(wasm.memory.buffer, wasm.result_ptr(), wasm.result_len()).slice();
-      this.onmessage({ data: wasm.result_error()
-        ? { ok: false, error: new TextDecoder().decode(bytes) }
-        : { ok: true, bytes: bytes.buffer } });
+      this.onmessage({ data: wasm.result_error() ? { ok: false, error: new TextDecoder().decode(bytes) } : { ok: true, bytes: bytes.buffer } });
     }).catch(error => this.onerror({ message: error.message }));
   }
   terminate() {}
 };
 const originalCreate = URL.createObjectURL;
-URL.createObjectURL = () => 'blob:test';
+URL.createObjectURL = blob => { globalThis.downloadedBlob = blob; return 'blob:test'; };
 globalThis.setTimeout = callback => callback();
 await import('../web/app.js');
-await elements.get('build').onclick();
-assert.equal(globalThis.downloaded, 'cloud.lazycat.app.zerokaze420.nginx-v1.0.0.lpk');
-assert.equal(elements.get('resolvedImage').textContent, 'docker.io/library/nginx:latest');
-assert.equal(elements.get('resolvedPort').textContent, '80');
-assert.equal(elements.get('details').hidden, false);
-assert.ok(elements.get('manifestYaml').textContent.includes('image: "docker.io/library/nginx:latest"'));
+elements.get('query').value = '不存在的项目';
+await elements.get('search').onclick();
+assert.equal(elements.get('results').children.length, 0);
+assert.match(elements.get('status').textContent, /没有找到/);
+elements.get('query').value = 'Adminer';
+await elements.get('search').onclick();
+assert.equal(elements.get('results').children.length, 1);
+const row = elements.get('results').children[0];
+assert.equal(row.children[0].children[2].textContent, 'lazycat-contrib/adminer-lzcapp');
+await row.children[1].onclick();
+assert.equal(globalThis.downloaded, 'community.lazycat.app.adminer-v6.2.0.lpk');
+const lpk = Buffer.from(await globalThis.downloadedBlob.arrayBuffer());
+assert.ok(lpk.includes('deploy_params.yml'));
+assert.ok(lpk.includes('content.tar'));
 URL.createObjectURL = originalCreate;
-console.log('Single-name UI to Wasm test passed');
+console.log('Search, no match, and indexed LPK download tests passed');

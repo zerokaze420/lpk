@@ -8,20 +8,17 @@
 </head>
 <body>
   <main>
-    <header><span class="eyebrow">LOCAL BUILD · LPK V2</span><h1>输入应用名，生成 LPK</h1><p>浏览器搜索 Docker 镜像、读取镜像端口，并在本地用 Rust/Wasm 打包。镜像保持远程引用。</p></header>
+    <header><span class="eyebrow">LPK V2 · BROWSER BUILD</span><h1>搜索应用，下载 LPK</h1><p>查找公开的 LPK v2 项目。点击下载时，浏览器读取固定版本的项目文件，由 Rust/Wasm 在本地打包。</p></header>
     <section class="card">
-      <h2>应用名称</h2>
-      <label for="appName">名称</label>
-      <div class="row"><input id="appName" value="nginx" autocomplete="off" placeholder="例如 nginx"><button id="build" type="button" class="primary">搜索并打包</button></div>
+      <label for="query">搜索应用名、包 ID 或仓库</label>
+      <div class="row"><input id="query" type="search" autocomplete="off" placeholder="例如 Adminer"><button id="search" type="button" class="primary">搜索</button></div>
       <p id="status" role="status"></p>
     </section>
-    <section class="card" id="details" hidden>
-      <h2>打包结果</h2>
-      <dl><div><dt>镜像</dt><dd id="resolvedImage"></dd></div><div><dt>端口</dt><dd id="resolvedPort"></dd></div><div><dt>包 ID</dt><dd id="resolvedId"></dd></div></dl>
-      <p class="hint">Docker Hub 镜像可用于发现项目。应用商店发布前，需将镜像推送到 registry.lazycat.cloud 并更新 LPK 中的地址。</p>
-      <details><summary>查看生成的 v2 配置</summary><div class="grid editors"><pre id="packageYaml"></pre><pre id="manifestYaml"></pre></div></details>
+    <section class="card" id="resultsCard" hidden>
+      <h2>搜索结果 <small id="resultCount"></small></h2>
+      <div id="results" class="catalog-results"></div>
     </section>
-    <footer>仅需应用名。端口无法从镜像元数据确定时会给出原因；Docker Hub 和镜像仓库的跨域访问由对方服务决定。</footer>
+    <footer>索引由 GitHub Actions 定时生成；搜索和 LPK 打包在浏览器完成。包内引用项目原有的远程镜像，不嵌入镜像。</footer>
   </main>
   <script type="module" src="./app.js"></script>
 </body>

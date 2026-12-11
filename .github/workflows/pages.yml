@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: '17 7 * * *'
 
 permissions:
   contents: read
@@ -25,14 +27,24 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install LPK validator
+        run: npm install --global @lazycatcloud/lzc-cli@2.0.8
       - name: Test Rust core
         run: cargo test --locked
       - name: Build WebAssembly
         run: cargo build --release --locked --target wasm32-unknown-unknown
       - name: Test browser package format
         run: |
+          node tests/catalog.mjs
           node tests/smoke.mjs
           node tests/ui.mjs
+      - name: Refresh public LPK v2 index
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/catalog.mjs web/catalog.json
       - name: Assemble site
         run: |
           mkdir -p dist

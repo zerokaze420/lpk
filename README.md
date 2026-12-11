@@ -1,37 +1,34 @@
-# 浏览器 LPK v2 打包器
+# 浏览器 LPK v2 项目索引与打包器
 
-纯前端工具：只输入应用名称，浏览器搜索 Docker Hub、读取镜像配置中的端口，由 Rust/Wasm 在本地生成 LPK v2。没有应用服务器，也不下载或内嵌容器镜像。
+页面只提供搜索。搜索结果显示应用名、包 ID、引用的 GitHub 仓库和下载按钮。点击下载时，浏览器读取该项目固定提交的文件，交给 Rust/Wasm 生成 LPK；没有运行时后端，也不嵌入容器镜像。
 
-## 在线使用
+在线页面：`https://zerokaze420.github.io/lpk/`。仓库的 GitHub Pages 发布源应设为 **GitHub Actions**。
 
-启用仓库的 GitHub Pages **GitHub Actions** 发布源后，页面位于 `https://zerokaze420.github.io/lpk/`。每次推送 `main` 自动重新构建和发布。
+## 索引怎样生成
 
-## 本地开发
+GitHub Actions 在推送和每日定时任务中运行 `tools/catalog.mjs`，生成静态 `catalog.json`。脚本通过 GitHub 仓库搜索和 `tools/manual.txt` 收集候选，再用 GraphQL 检查默认分支的 `package.yml`、`lzc-manifest.yml` 和 `lzc-build.yml`；用 Git tree API 列出图标与 `contentdir` 文件。每条索引记录都指向固定 commit，浏览器下载的是该版本的原始文件。
 
-需要 Rust、`wasm32-unknown-unknown` target 和 LLVM `wasm-ld`。运行：
+只收录现有打包器能处理的项目：LPK v2 元数据齐全、远程镜像、不需要 `buildscript`、内嵌镜像、条件预处理或构建期变量；静态内容最多 100 个文件、20 MiB。项目可以包含图标、`contentdir` 和 `lzc-deploy-params.yml`。搜索不到就显示没有结果，不会猜镜像或端口。
+
+仓库自带三个真实公开项目的索引种子，供本地测试和首次部署使用；部署时 Actions 会重新生成完整索引。
+
+## 本地运行
+
+需要 Rust、`wasm32-unknown-unknown` target、LLVM `wasm-ld`、Node.js 和一个静态 HTTP 服务。
 
 ```sh
-cargo test
-cargo build --release --target wasm32-unknown-unknown
-cp target/wasm32-unknown-unknown/release/browser_lpk.wasm web/
-python3 -m http.server 8000 --directory web
-```
++cargo test
++cargo build --release --target wasm32-unknown-unknown
++node tests/smoke.mjs
++node tests/ui.mjs
++cp target/wasm32-unknown-unknown/release/browser_lpk.wasm web/
++python3 -m http.server 8000 --directory web
++```
 
-打开 `http://localhost:8000`。不要直接用 `file://` 打开，Worker 和 Wasm 需要 HTTP 服务。
+打开 `http://localhost:8000`。要重新采集公开仓库，设置 `GH_TOKEN` 后运行 `node tools/catalog.mjs web/catalog.json`。
 
-## 产物格式
+## LPK 格式与限制
 
-按照本机 `lzc-cli 2.0.8` 的 v2 构建源码，生成未压缩 tar 格式 `.lpk`，包含：
+Rust 核心生成未压缩 tar 格式 LPK，根目录包含 `package.yml`、`manifest.yml`，并按项目加入 `icon.png`、`content.tar`、`deploy_params.yml`。这与本机 `lzc-cli 2.0.8` 的无内嵌镜像构建路径一致；已用真实的 Adminer 项目与 `lzc-cli project release` 对照，并经 `lzc-cli lpk info` 读取。
 
-- `package.yml`：包 ID、版本等静态元数据。
-- `manifest.yml`：运行配置和远程镜像引用。
-- `icon.png`：可选。
-- `content.tar`：选择本地静态文件目录时生成。
-
-当前单输入模式只生成 `package.yml` 和 `manifest.yml`，不生成 `content.tar`。此工具不执行 `buildscript`、Dockerfile 或镜像构建。浏览器从 OCI 镜像配置的 `ExposedPorts` 选择 HTTP 端口；镜像未声明明确端口时会停止并说明原因。镜像需要由目标微服自行拉取；实际运行可能仍需镜像文档中的环境变量和挂载。
-
-## 性能与限制
-
-搜索使用 Docker Hub 公开 API，端口读取使用 Docker Registry API；两者受浏览器跨域策略和服务可用性影响。打包运行在 Worker 内，不阻塞界面。LPK 只包含 YAML，远程镜像大小不影响打包时间。
-
-本机 `lzc-cli project lint` 对 Docker Hub 镜像给出商店发布警告：`application.image` 必须以 `registry.lazycat.cloud` 开头。Docker Hub 搜索适合发现镜像；发布到应用商店前，需要将镜像推送到懒猫镜像仓库并在配置中改为该仓库地址。本项目只制作 LPK；具体远程镜像地址是否被目标微服接受，需要在目标设备上安装验证。
+索引任务在 GitHub Actions 运行，所以**索引采集不是浏览器计算**；搜索与 LPK 打包在浏览器运行。GitHub 原始文件下载取决于网络和跨域访问。部分项目引用 Docker Hub 等第三方镜像，`lzc-cli lpk lint` 会提示应用商店要求 `registry.lazycat.cloud` 镜像；本工具保留原项目的镜像引用，不改写其部署配置。
