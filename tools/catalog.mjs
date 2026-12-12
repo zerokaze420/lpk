@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Collect public LPK v2 source projects. Only index layouts the browser packer supports.
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { computeStats } from '../web/stats.js';
 
 const queries = ['lazycat lpk', 'lzcapp', 'lzc-app in:name', '懒猫微服', '懒猫应用', 'topic:lazycat', 'topic:lzcapp', 'topic:lazycat-app'];
+const dailyQueries = ['lzcapp', 'lzc-app in:name', '懒猫应用', 'topic:lazycat'];
 const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN || '';
 const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'browser-lpk-indexer' };
 if (token) headers.Authorization = `Bearer ${token}`;
@@ -152,16 +153,49 @@ function passesIndexLint(entry) {
   return passesLzcLint(entry);
 }
 
-async function searchCandidates() {
+async function searchCandidates(previous = [], full = true) {
   const candidates = new Map();
   let lastSearch = 0;
   const day = 24 * 60 * 60 * 1000;
   const date = value => new Date(value).toISOString().slice(0, 10);
-  async function searchPage(query, page) {
+
+  function remember(repo, metadata) {
+    const key = repo.toLowerCase();
+    const existing = candidates.get(key);
+    const previous = existing?.previous || metadata.previous;
+    candidates.set(key, { ...existing, ...metadata, ...(previous ? { previous } : {}) });
+  }
+
+  // Known repositories stay in the pool even when a daily search misses them.
+  for (const entry of previous) {
+    if (!entry.repo) continue;
+    remember(entry.repo, {
+      repo: entry.repo,
+      stars: entry.stars || 0,
+      owner: entry.owner,
+      description: entry.description,
+      createdAt: entry.createdAt,
+      pushedAt: entry.pushedAt,
+      previous: entry,
+    });
+  }
+
+  async function searchPage(query, page, sort = '') {
     const wait = SEARCH_INTERVAL_MS - (Date.now() - lastSearch);
     if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
     lastSearch = Date.now();
-    return github(`/search/repositories?q=${encodeURIComponent(query)}&per_page=100&page=${page}`);
+    const order = sort ? `&sort=${sort}&order=desc` : '';
+    return github(`/search/repositories?q=${encodeURIComponent(query)}&per_page=100&page=${page}${order}`);
+  }
+  function addItem(item) {
+    remember(item.full_name, {
+      repo: item.full_name,
+      stars: item.stargazers_count || 0,
+      owner: item.owner?.login || item.full_name.split('/')[0],
+      description: item.description || '',
+      createdAt: item.created_at || null,
+      pushedAt: item.pushed_at || null,
+    });
   }
   async function searchSlice(query, from = 0, to = 0) {
     const sliced = from ? `${query} created:${date(from)}..${date(to)}` : query;
@@ -179,25 +213,23 @@ async function searchCandidates() {
     if (first.incomplete_results || (first.total_count || 0) > 1000) console.error(`GitHub search may be incomplete: ${sliced}`);
     let data = first;
     for (let page = 1; page <= 10; page++) {
-      for (const item of data.items || []) candidates.set(item.full_name.toLowerCase(), {
-        repo: item.full_name,
-        stars: item.stargazers_count || 0,
-        owner: item.owner?.login || item.full_name.split('/')[0],
-        description: item.description || '',
-        createdAt: item.created_at || null,
-        pushedAt: item.pushed_at || null,
-      });
+      for (const item of data.items || []) addItem(item);
       if ((data.items || []).length < 100) break;
       if (page < 10) data = await searchPage(sliced, page + 1);
     }
     console.error(`discovered ${candidates.size} candidates after ${sliced}`);
   }
-  for (const query of queries) {
-    await searchSlice(query);
+  if (full) for (const query of queries) await searchSlice(query);
+  else for (const query of dailyQueries) {
+    const data = await searchPage(query, 1, 'updated');
+    for (const item of data.items || []) addItem(item);
+    console.error(`discovered ${candidates.size} candidates after recent ${query}`);
   }
   for (const line of readFileSync(new URL('./manual.txt', import.meta.url), 'utf8').split('\n')) {
     const repo = line.trim();
-    if (repo && !repo.startsWith('#') && /^[\w.-]+\/[\w.-]+$/.test(repo)) candidates.set(repo.toLowerCase(), { repo, stars: 0, owner: repo.split('/')[0], description: '', createdAt: null, pushedAt: null });
+    if (repo && !repo.startsWith('#') && /^[\w.-]+\/[\w.-]+$/.test(repo) && !candidates.has(repo.toLowerCase())) {
+      remember(repo, { repo, stars: 0, owner: repo.split('/')[0], description: '', createdAt: null, pushedAt: null });
+    }
   }
   const sorted = [...candidates.values()].sort((a, b) => b.stars - a.stars);
   if (sorted.length > MAX_CANDIDATES) console.error(`candidate limit ${MAX_CANDIDATES} dropped ${sorted.length - MAX_CANDIDATES} repositories`);
@@ -207,22 +239,23 @@ async function searchCandidates() {
 async function blobs(batch) {
   const fields = batch.map(({ repo }, index) => {
     const [owner, name] = repo.split('/');
-    return `r${index}: repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}) { defaultBranchRef { target { oid } } package:object(expression:"HEAD:package.yml") {... on Blob { text }} manifest:object(expression:"HEAD:lzc-manifest.yml") {... on Blob { text }} build:object(expression:"HEAD:lzc-build.yml") {... on Blob { text }} }`;
+    return `r${index}: repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}) { defaultBranchRef { target { oid } } owner { login } description createdAt pushedAt stargazerCount package:object(expression:"HEAD:package.yml") {... on Blob { text }} manifest:object(expression:"HEAD:lzc-manifest.yml") {... on Blob { text }} build:object(expression:"HEAD:lzc-build.yml") {... on Blob { text }} }`;
   });
   const data = await github('/graphql', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query: `query { ${fields.join(' ')} }` }) });
   if (data.errors?.length) throw Error(data.errors.map(error => error.message).join('; '));
   return data.data || {};
 }
 
-export async function collect() {
+export async function collect({ previous = [], full = true } = {}) {
   if (!token) throw Error('GH_TOKEN or GITHUB_TOKEN is required for GitHub GraphQL');
-  const candidates = await searchCandidates();
+  const candidates = await searchCandidates(previous, full);
   const catalog = [];
+  let reused = 0;
   for (let start = 0; start < candidates.length; start += 30) {
     const batch = candidates.slice(start, start + 30);
     const result = await blobs(batch);
     const entries = new Array(batch.length);
-    const concurrency = Math.min(5, batch.length);
+    const concurrency = Math.min(8, batch.length);
     let processed = 0;
     await Promise.all(Array.from({ length: concurrency }, async (_, worker) => {
       for (let index = worker; index < batch.length; index += concurrency) {
@@ -231,26 +264,55 @@ export async function collect() {
           if (!source?.package?.text || !source?.manifest?.text) continue;
           const rev = source.defaultBranchRef?.target?.oid;
           if (!rev) continue;
+          const metadata = {
+            owner: source.owner?.login || batch[index].owner,
+            description: source.description || batch[index].description,
+            createdAt: source.createdAt || batch[index].createdAt,
+            pushedAt: source.pushedAt || batch[index].pushedAt,
+            stars: source.stargazerCount ?? batch[index].stars,
+          };
+          const cached = batch[index].previous;
+          if (cached && cached.rev === rev) {
+            const entry = {
+              ...cached,
+              stars: metadata.stars ?? cached.stars ?? 0,
+              owner: metadata.owner || cached.owner || cached.repo.split('/')[0],
+              description: cached.description || metadata.description || '',
+              createdAt: metadata.createdAt || cached.createdAt || null,
+              pushedAt: metadata.pushedAt || cached.pushedAt || null,
+            };
+            if (!entry.author) entry.author = entry.owner;
+            entries[index] = entry;
+            reused++;
+            continue;
+          }
           const tree = await github(`/repos/${batch[index].repo}/git/trees/${rev}?recursive=1`);
           if (tree.truncated) continue;
-          const entry = entryFromFiles({ ...batch[index], rev, packageYaml: source.package.text, manifestYaml: source.manifest.text, buildYaml: source.build?.text || '', tree: tree.tree });
+          const entry = entryFromFiles({ ...batch[index], ...metadata, rev, packageYaml: source.package.text, manifestYaml: source.manifest.text, buildYaml: source.build?.text || '', tree: tree.tree });
           if (entry && passesIndexLint(entry)) entries[index] = entry;
         } catch (error) { console.error(`skip ${batch[index].repo}: ${error.message}`); }
         finally {
           processed++;
-          if (processed % 5 === 0) console.error(`processing ${start + processed}/${candidates.length}; indexed ${catalog.length + entries.filter(Boolean).length}`);
+          if (processed % 5 === 0) console.error(`processing ${start + processed}/${candidates.length}; reused ${reused}; indexed ${catalog.length + entries.filter(Boolean).length}`);
         }
       }
     }));
     catalog.push(...entries.filter(Boolean));
-    console.error(`checked ${Math.min(start + 30, candidates.length)}/${candidates.length}; indexed ${catalog.length}`);
+    console.error(`checked ${Math.min(start + 30, candidates.length)}/${candidates.length}; reused ${reused}; indexed ${catalog.length}`);
   }
   catalog.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   const entries = catalog.map(({ packageYaml, manifestYaml, ...entry }) => entry);
+  console.error(`reused ${reused} unchanged repositories of ${candidates.length} candidates`);
   return { generatedAt: new Date().toISOString(), count: entries.length, entries, stats: computeStats(entries) };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const output = process.argv[2] || 'web/catalog.json';
-  collect().then(catalog => { writeFileSync(output, `${JSON.stringify(catalog)}\n`); console.error(`wrote ${catalog.count} entries to ${output}`); }).catch(error => { console.error(error); process.exitCode = 1; });
+  let previous = [];
+  if (existsSync(output)) {
+    try { previous = JSON.parse(readFileSync(output, 'utf8')).entries || []; } catch { console.error(`${output} is not a valid catalog; running full discovery`); }
+  }
+  const full = process.env.LPK_INDEX_FULL === '1' || !previous.length || new Date().getUTCDay() === 0;
+  console.error(`${full ? 'full' : 'incremental'} discovery with ${previous.length} known entries`);
+  collect({ previous, full }).then(catalog => { writeFileSync(output, `${JSON.stringify(catalog)}\n`); console.error(`wrote ${catalog.count} entries to ${output}`); }).catch(error => { console.error(error); process.exitCode = 1; });
 }

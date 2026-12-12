@@ -52,6 +52,7 @@ jobs:
       - name: Refresh public LPK v2 index
         env:
           GH_TOKEN: ${{ github.token }}
+          LPK_INDEX_FULL: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
         run: node tools/catalog.mjs web/catalog.json
       - name: Append daily index history
         run: node tools/history.mjs web/catalog.json web/history.jsonl

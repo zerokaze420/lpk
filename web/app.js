@@ -4,10 +4,9 @@ const $ = id => document.getElementById(id);
 const DAY = 86_400_000;
 const FILTERS = [
   { id: 'all', label: '全部' },
+  { id: 'hot', label: '热门' },
+  { id: 'new', label: '最近创建' },
   { id: 'recent', label: '最近更新' },
-  { id: 'starred', label: '有星标' },
-  { id: 'official', label: '官方' },
-  { id: 'community', label: '社区' },
 ];
 let activeFilter = 'all';
 let catalogPromise;
@@ -84,14 +83,15 @@ function rank(entry, query) {
   return 0;
 }
 
+function withinDays(value, days) {
+  const time = Date.parse(value || '');
+  return Number.isFinite(time) && Date.now() - time < days * DAY;
+}
+
 function passesFilter(entry) {
-  if (activeFilter === 'recent') {
-    const time = Date.parse(entry.pushedAt || '');
-    return Number.isFinite(time) && Date.now() - time < 90 * DAY;
-  }
-  if (activeFilter === 'starred') return (entry.stars || 0) > 0;
-  if (activeFilter === 'official') return /^cloud\.lazycat\./.test(entry.id);
-  if (activeFilter === 'community') return !/^cloud\.lazycat\./.test(entry.id);
+  if (activeFilter === 'hot') return (entry.stars || 0) > 0;
+  if (activeFilter === 'new') return withinDays(entry.createdAt, 30);
+  if (activeFilter === 'recent') return withinDays(entry.pushedAt, 30);
   return true;
 }
 
@@ -103,8 +103,8 @@ function sortEntries(entries, query) {
       .map(item => item.entry);
   }
   if (activeFilter === 'recent') return sorted.sort((a, b) => (Date.parse(b.pushedAt || '') || 0) - (Date.parse(a.pushedAt || '') || 0));
-  if (activeFilter === 'starred') return sorted.sort((a, b) => (b.stars || 0) - (a.stars || 0) || a.name.localeCompare(b.name));
-  if (activeFilter === 'official' || activeFilter === 'community') return sorted.sort((a, b) => (b.stars || 0) - (a.stars || 0) || a.name.localeCompare(b.name));
+  if (activeFilter === 'new') return sorted.sort((a, b) => (Date.parse(b.createdAt || '') || 0) - (Date.parse(a.createdAt || '') || 0));
+  if (activeFilter === 'hot') return sorted.sort((a, b) => (b.stars || 0) - (a.stars || 0) || a.name.localeCompare(b.name));
   return sorted.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 

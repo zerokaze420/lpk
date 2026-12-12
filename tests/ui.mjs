@@ -44,6 +44,7 @@ const catalog = {
     owner: entry.repo.split('/')[0],
     author: entry.name,
     description: `${entry.name} fixture description`,
+    stars: entry.name === 'Adminer' ? 5 : 0,
     createdAt: '2024-01-01T00:00:00Z',
     pushedAt: '2026-12-01T00:00:00Z',
     ...(entry.name === 'Adminer' ? { composeOverrideYaml: 'services:\n  adminer:\n    cap_add:\n      - NET_ADMIN\n' } : {}),
@@ -94,6 +95,14 @@ await app.search();
 assert.equal(elements.get('results').children.length, 3);
 assert.equal(assetFetches, 0);
 assert.equal(elements.get('heroStats').children.length, 4);
+assert.deepEqual(elements.get('filters').children.map(button => button.textContent), ['全部', '热门', '最近创建', '最近更新']);
+
+elements.get('filters').children[1].onclick();
+await app.search();
+assert.equal(elements.get('results').children.length, 1);
+elements.get('filters').children[0].onclick();
+await app.search();
+assert.equal(elements.get('results').children.length, 3);
 
 elements.get('query').value = '不存在的项目';
 await app.search();
