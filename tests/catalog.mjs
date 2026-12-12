@@ -4,7 +4,7 @@ process.env.GH_TOKEN = 'fixture';
 process.env.LPK_INDEX_SKIP_LINT = '1';
 process.env.LPK_INDEX_SEARCH_INTERVAL_MS = '0';
 const { collect, entryFromFiles, extractComposeOverride } = await import('../tools/catalog.mjs');
-const packageYaml = 'package: community.lazycat.app.adminer\nversion: 6.2.0\nname: Adminer\n';
+const packageYaml = 'package: community.lazycat.app.adminer\nversion: 6.2.0\nname: Adminer\nauthor: Adminer Team\ndescription: 数据库管理面板\nhomepage: https://example.com\n';
 const manifestYaml = 'application:\n  subdomain: adminer\nservices:\n  adminer:\n    image: docker.io/library/adminer:latest\n';
 const buildYaml = 'manifest: ./lzc-manifest.yml\nicon: ./icon.png\ncontentdir: ./content\n';
 const tree = [
@@ -12,9 +12,19 @@ const tree = [
   { path: 'content/licenses/LICENSE', type: 'blob', mode: '100644', size: 100 },
   { path: 'lzc-deploy-params.yml', type: 'blob', mode: '100644', size: 100 },
 ];
-const base = { repo: 'lazycat-contrib/adminer-lzcapp', rev: 'a'.repeat(40), stars: 1, packageYaml, manifestYaml, tree };
-assert.equal(entryFromFiles({ ...base, buildYaml }).contentFiles.length, 1);
-assert.equal(entryFromFiles({ ...base, buildYaml }).composeOverrideYaml, null);
+const base = { repo: 'lazycat-contrib/adminer-lzcapp', rev: 'a'.repeat(40), stars: 1, owner: 'lazycat-contrib', description: 'repo description', createdAt: '2024-01-01T00:00:00Z', pushedAt: '2026-12-01T00:00:00Z', packageYaml, manifestYaml, tree };
+const plain = entryFromFiles({ ...base, buildYaml });
+assert.equal(plain.contentFiles.length, 1);
+assert.equal(plain.composeOverrideYaml, null);
+assert.equal(plain.owner, 'lazycat-contrib');
+assert.equal(plain.author, 'Adminer Team');
+assert.equal(plain.description, '数据库管理面板');
+assert.equal(plain.homepage, 'https://example.com');
+assert.equal(plain.createdAt, '2024-01-01T00:00:00Z');
+assert.equal(plain.pushedAt, '2026-12-01T00:00:00Z');
+const bare = entryFromFiles({ ...base, packageYaml: 'package: community.lazycat.app.bare\nversion: 1.0.0\nname: Bare\n', description: 'fallback description' });
+assert.equal(bare.author, 'lazycat-contrib');
+assert.equal(bare.description, 'fallback description');
 assert.equal(entryFromFiles({ ...base, buildYaml: buildYaml + 'buildscript: npm run build\n' }), null);
 const composeYaml = `${buildYaml}compose_override:\n  services:\n    adminer:\n      devices:\n        - /dev/net/tun:/dev/net/tun\n\n# trailing comment\n`;
 const withCompose = entryFromFiles({ ...base, buildYaml: composeYaml });
@@ -67,4 +77,8 @@ assert.equal(catalog.entries[0].manifestYaml, undefined);
 assert.match(catalog.entries[0].packageUrl, /\/package.yml$/);
 assert.match(catalog.entries[0].manifestUrl, /\/lzc-manifest.yml$/);
 assert.equal(catalog.entries[0].deployParamsUrl?.includes('/lzc-deploy-params.yml'), true);
+assert.equal(catalog.stats.kpis.count, 3);
+assert.equal(catalog.stats.kpis.sources, 1);
+assert.equal(catalog.stats.sources[0].name, 'lazycat-contrib');
+assert.equal(catalog.stats.authors[0].name, 'Adminer Team');
 console.log('Repository discovery and LPK v2 filtering test passed');

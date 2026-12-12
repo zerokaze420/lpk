@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { computeStats } from '../web/stats.js';
 
 const queries = ['lazycat lpk', 'lzcapp', 'lzc-app in:name', '懒猫微服', '懒猫应用', 'topic:lazycat', 'topic:lzcapp', 'topic:lazycat-app'];
 const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN || '';
@@ -83,11 +84,13 @@ export function extractComposeOverride(yaml) {
   return `${block.join('\n').trimEnd()}\n`;
 }
 
-export function entryFromFiles({ repo, rev, stars, packageYaml, manifestYaml, buildYaml = '', tree = [] }) {
+export function entryFromFiles({ repo, rev, stars, owner, description = '', createdAt = null, pushedAt = null, packageYaml, manifestYaml, buildYaml = '', tree = [] }) {
   if (!packageYaml || !manifestYaml || !rev) return null;
   const id = rootScalar(packageYaml, 'package');
   const version = rootScalar(packageYaml, 'version');
   const name = rootScalar(packageYaml, 'name') || id.split('.').at(-1);
+  const author = rootScalar(packageYaml, 'author') || owner || repo.split('/')[0];
+  const summary = rootScalar(packageYaml, 'description') || description;
   if (!/^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$/.test(id) || !version || !name) return null;
   if (!/^application:\s*$/m.test(manifestYaml) || !/^\s+subdomain:\s*\S+/m.test(manifestYaml)) return null;
   if (/^\s*image:\s*['"]?embed:/m.test(manifestYaml)) return null;
@@ -110,6 +113,12 @@ export function entryFromFiles({ repo, rev, stars, packageYaml, manifestYaml, bu
   if (content.some(file => !safeRelative(file.path.slice(contentPath.length + 1)))) return null;
   return {
     id, name, version, repo, rev, stars,
+    owner: owner || repo.split('/')[0],
+    author,
+    description: summary,
+    homepage: rootScalar(packageYaml, 'homepage') || null,
+    createdAt,
+    pushedAt,
     packageYaml, manifestYaml,
     packageUrl: rawUrl(repo, rev, 'package.yml'),
     manifestUrl: rawUrl(repo, rev, 'lzc-manifest.yml'),
@@ -170,7 +179,14 @@ async function searchCandidates() {
     if (first.incomplete_results || (first.total_count || 0) > 1000) console.error(`GitHub search may be incomplete: ${sliced}`);
     let data = first;
     for (let page = 1; page <= 10; page++) {
-      for (const item of data.items || []) candidates.set(item.full_name.toLowerCase(), { repo: item.full_name, stars: item.stargazers_count || 0 });
+      for (const item of data.items || []) candidates.set(item.full_name.toLowerCase(), {
+        repo: item.full_name,
+        stars: item.stargazers_count || 0,
+        owner: item.owner?.login || item.full_name.split('/')[0],
+        description: item.description || '',
+        createdAt: item.created_at || null,
+        pushedAt: item.pushed_at || null,
+      });
       if ((data.items || []).length < 100) break;
       if (page < 10) data = await searchPage(sliced, page + 1);
     }
@@ -181,7 +197,7 @@ async function searchCandidates() {
   }
   for (const line of readFileSync(new URL('./manual.txt', import.meta.url), 'utf8').split('\n')) {
     const repo = line.trim();
-    if (repo && !repo.startsWith('#') && /^[\w.-]+\/[\w.-]+$/.test(repo)) candidates.set(repo.toLowerCase(), { repo, stars: 0 });
+    if (repo && !repo.startsWith('#') && /^[\w.-]+\/[\w.-]+$/.test(repo)) candidates.set(repo.toLowerCase(), { repo, stars: 0, owner: repo.split('/')[0], description: '', createdAt: null, pushedAt: null });
   }
   const sorted = [...candidates.values()].sort((a, b) => b.stars - a.stars);
   if (sorted.length > MAX_CANDIDATES) console.error(`candidate limit ${MAX_CANDIDATES} dropped ${sorted.length - MAX_CANDIDATES} repositories`);
@@ -231,7 +247,7 @@ export async function collect() {
   }
   catalog.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   const entries = catalog.map(({ packageYaml, manifestYaml, ...entry }) => entry);
-  return { generatedAt: new Date().toISOString(), count: entries.length, entries };
+  return { generatedAt: new Date().toISOString(), count: entries.length, entries, stats: computeStats(entries) };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

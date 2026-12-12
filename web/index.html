@@ -3,26 +3,65 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="搜索公开 LPK v2 项目，在浏览器里用 Rust/Wasm 现场打包下载。">
   <title>LPK 应用索引</title>
   <link rel="stylesheet" href="./style.css">
 </head>
 <body>
-  <main>
-    <header class="topbar">
-      <div class="brand"><span class="brand-mark">L</span><span>LPK 应用索引</span></div>
-      <span class="topbar-note">LPK v2 · 浏览器打包</span>
-    </header>
-    <section class="directory" aria-label="应用列表">
-      <h1>发现应用</h1>
-      <div class="search-field">
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="#apps" aria-label="LPK 应用索引首页">
+        <span class="brand-mark">L</span>
+        <span>LPK 应用索引</span>
+      </a>
+      <nav class="site-nav" aria-label="主导航">
+        <a id="navApps" href="#apps" class="active">应用</a>
+        <a id="navStats" href="#stats">统计</a>
+        <a href="https://github.com/zerokaze420/lpk" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+      <label class="search-field">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.6"/><path d="m16 16 4.4 4.4"/></svg>
-        <input id="query" type="search" autocomplete="off" aria-label="搜索应用" placeholder="搜索应用名、包 ID 或仓库">
+        <input id="query" type="search" autocomplete="off" aria-label="搜索应用" placeholder="搜索应用、包 ID、仓库、作者">
+      </label>
+    </div>
+  </header>
+
+  <main class="page">
+    <section id="appsView">
+      <div class="hero">
+        <div class="hero-copy">
+          <p class="eyebrow">LPK v2 · 浏览器打包</p>
+          <h1>发现公开的 LPK 应用</h1>
+          <p class="hero-text">索引公开源码，选定版本后在浏览器里用 Rust/Wasm 现场打成 LPK，不内嵌镜像。</p>
+        </div>
+        <div id="heroStats" class="hero-stats" aria-label="索引概况"></div>
       </div>
-      <div class="list-heading"><h2 id="listTitle">全部应用</h2><span id="resultCount"></span></div>
+
+      <div id="filters" class="filter-tabs" role="tablist" aria-label="应用筛选"></div>
+
+      <div class="list-heading">
+        <h2 id="listTitle">全部应用</h2>
+        <span id="resultCount"></span>
+      </div>
       <p id="status" role="status" aria-live="polite"></p>
-      <div id="results" class="catalog-results"></div>
+      <div id="results" class="app-grid"></div>
+    </section>
+
+    <section id="statsView" hidden>
+      <div class="stats-hero">
+        <p class="eyebrow">STATS</p>
+        <h1>索引统计</h1>
+        <p class="hero-text">来源、作者与每日快照趋势。数据来自 GitHub，并与索引一起每天更新。</p>
+      </div>
+      <div id="stats"></div>
     </section>
   </main>
+
+  <footer class="site-footer">
+    <span>LPK v2 索引 · 静态页面 + Rust/Wasm 打包</span>
+    <span id="generatedAt"></span>
+  </footer>
+
   <script type="module" src="./app.js"></script>
 </body>
 </html>

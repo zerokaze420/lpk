@@ -8,7 +8,7 @@ on:
     - cron: '17 7 * * *'
 
 permissions:
-  contents: read
+  contents: write
   actions: read
   pages: write
   id-token: write
@@ -25,6 +25,8 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
@@ -44,12 +46,33 @@ jobs:
       - name: Test browser package format
         run: |
           node tests/catalog.mjs
+          node tests/stats.mjs
           node tests/smoke.mjs
           node tests/ui.mjs
       - name: Refresh public LPK v2 index
         env:
           GH_TOKEN: ${{ github.token }}
         run: node tools/catalog.mjs web/catalog.json
+      - name: Append daily index history
+        run: node tools/history.mjs web/catalog.json web/history.jsonl
+      - name: Commit index and history
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add web/catalog.json web/history.jsonl
+          if git diff --cached --quiet; then
+            echo "Index unchanged"
+            exit 0
+          fi
+          git commit -m "Update LPK index $(date -u +%F)"
+          for attempt in 1 2 3; do
+            git pull --rebase --autostash origin main || true
+            if git push origin main; then
+              exit 0
+            fi
+            sleep $((attempt * 5))
+          done
+          exit 1
       - name: Assemble site
         run: |
           mkdir -p dist

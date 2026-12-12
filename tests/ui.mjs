@@ -2,30 +2,67 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 function element(tag = 'div') {
-  return { tag, children: [], value: '', textContent: '', hidden: false, disabled: false, className: '',
+  return {
+    tag, children: [], value: '', textContent: '', hidden: false, disabled: false, className: '', style: {},
+    classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
     append(...children) { this.children.push(...children); },
     replaceChildren(...children) { this.children = children; },
+    remove() {},
+    setAttribute(name, value) { this[name] = value; },
     click() { if (tag === 'a') globalThis.downloaded = this.download; },
   };
 }
+function find(node, predicate) {
+  if (predicate(node)) return node;
+  for (const child of node.children || []) {
+    const match = find(child, predicate);
+    if (match) return match;
+  }
+  return null;
+}
+function textOf(node) {
+  return `${node.textContent || ''} ${(node.children || []).map(textOf).join(' ')}`;
+}
+
 const elements = new Map();
-for (const id of ['query','status','listTitle','resultCount','results']) elements.set(id, element());
-globalThis.document = { getElementById: id => elements.get(id), createElement: element };
-const sources = JSON.parse(readFileSync('web/catalog.json', 'utf8'));
-const catalog = { ...sources, entries: sources.entries.map(({ packageYaml, manifestYaml, ...entry }) => ({
-  ...entry,
-  ...(entry.repo === 'lazycat-contrib/adminer-lzcapp'
-    ? { composeOverrideYaml: 'services:\n  adminer:\n    cap_add:\n      - NET_ADMIN\n' }
-    : {}),
-  packageUrl: `https://raw.githubusercontent.com/${entry.repo}/${entry.rev}/package.yml`,
-  manifestUrl: `https://raw.githubusercontent.com/${entry.repo}/${entry.rev}/lzc-manifest.yml`,
-})) };
+for (const id of ['query','status','listTitle','resultCount','results','appsView','statsView','stats','heroStats','filters','navApps','navStats','generatedAt']) {
+  elements.set(id, element());
+}
+globalThis.document = {
+  getElementById: id => elements.get(id),
+  createElement: element,
+  createElementNS: (namespace, tag) => element(tag),
+};
+globalThis.location = { hash: '' };
+globalThis.window = { addEventListener() {} };
+
+const sources = JSON.parse(readFileSync('tests/fixtures/catalog.json', 'utf8'));
+const catalog = {
+  ...sources,
+  entries: sources.entries.map(({ packageYaml, manifestYaml, ...entry }) => ({
+    ...entry,
+    owner: entry.repo.split('/')[0],
+    author: entry.name,
+    description: `${entry.name} fixture description`,
+    createdAt: '2024-01-01T00:00:00Z',
+    pushedAt: '2026-12-01T00:00:00Z',
+    ...(entry.name === 'Adminer' ? { composeOverrideYaml: 'services:\n  adminer:\n    cap_add:\n      - NET_ADMIN\n' } : {}),
+    packageUrl: `https://raw.githubusercontent.com/${entry.repo}/${entry.rev}/package.yml`,
+    manifestUrl: `https://raw.githubusercontent.com/${entry.repo}/${entry.rev}/lzc-manifest.yml`,
+  })),
+};
+const adminer = sources.entries.find(entry => entry.name === 'Adminer');
 let assetFetches = 0;
 globalThis.fetch = async url => {
   if (url === './catalog.json') return { ok: true, json: async () => catalog };
+  if (url === './history.jsonl') {
+    return { ok: true, text: async () => [
+      { date: '2026-12-11', count: 2, sources: 1, authors: 2, stars: 10, fresh30: 1, fresh90: 2 },
+      { date: '2026-12-12', count: 3, sources: 1, authors: 3, stars: 15, fresh30: 2, fresh90: 3 },
+    ].map(row => JSON.stringify(row)).join('\n') + '\n' };
+  }
   if (String(url).startsWith('https://raw.githubusercontent.com/')) {
     assetFetches++;
-    const adminer = sources.entries.find(entry => entry.name === 'Adminer');
     const value = String(url).endsWith('/package.yml') ? new TextEncoder().encode(adminer.packageYaml)
       : String(url).endsWith('/lzc-manifest.yml') ? new TextEncoder().encode(adminer.manifestYaml)
       : String(url).endsWith('.png') ? new Uint8Array([137,80,78,71,13,10,26,10])
@@ -34,6 +71,7 @@ globalThis.fetch = async url => {
   }
   throw Error(`Unexpected request ${url}`);
 };
+
 const moduleBytes = readFileSync('target/wasm32-unknown-unknown/release/browser_lpk.wasm');
 globalThis.Worker = class {
   postMessage(buffer) {
@@ -49,21 +87,38 @@ globalThis.Worker = class {
 };
 const originalCreate = URL.createObjectURL;
 URL.createObjectURL = blob => { globalThis.downloadedBlob = blob; return 'blob:test'; };
-globalThis.setTimeout = callback => callback();
-await import('../web/app.js');
-await elements.get('query').oninput();
+globalThis.setTimeout = callback => { callback(); return 0; };
+
+const app = await import('../web/app.js');
+await app.search();
 assert.equal(elements.get('results').children.length, 3);
 assert.equal(assetFetches, 0);
+assert.equal(elements.get('heroStats').children.length, 4);
+
 elements.get('query').value = '不存在的项目';
-await elements.get('query').oninput();
+await app.search();
 assert.equal(elements.get('results').children.length, 0);
 assert.match(elements.get('status').textContent, /没有找到/);
+
+globalThis.location.hash = '#stats';
+app.renderRoute();
+await app.renderStatsRoute();
+assert.equal(elements.get('appsView').hidden, true);
+assert.equal(elements.get('statsView').hidden, false);
+const statsText = textOf(elements.get('stats'));
+assert.match(statsText, /来源 \/ 组织/);
+assert.match(statsText, /作者/);
+assert.match(statsText, /每日趋势/);
+assert.match(statsText, /应用总数/);
+
+globalThis.location.hash = '';
+app.renderRoute();
 elements.get('query').value = 'Adminer';
-await elements.get('query').oninput();
+await app.search();
 assert.equal(elements.get('results').children.length, 1);
-const row = elements.get('results').children[0];
-assert.equal(row.children[1].children[2].textContent, 'lazycat-contrib/adminer-lzcapp');
-await row.children[2].onclick();
+const button = find(elements.get('results').children[0], node => node.className === 'download');
+assert.ok(button, 'download button should exist');
+await button.onclick();
 assert.ok(assetFetches >= 2);
 assert.equal(globalThis.downloaded, 'community.lazycat.app.adminer-v6.2.0.lpk');
 const lpk = Buffer.from(await globalThis.downloadedBlob.arrayBuffer());
@@ -72,4 +127,4 @@ assert.ok(lpk.includes('compose.override.yml'));
 assert.ok(lpk.includes('NET_ADMIN'));
 assert.ok(lpk.includes('content.tar'));
 URL.createObjectURL = originalCreate;
-console.log('Search, no match, and indexed LPK download tests passed');
+console.log('Search, stats view, and indexed LPK download tests passed');
