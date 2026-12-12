@@ -107,7 +107,9 @@ async function download(entry, button) {
     const packageYaml = decoder.decode(packageBytes);
     const manifestYaml = decoder.decode(manifestBytes);
     const files = (entry.contentFiles || []).map((file, index) => ({ path: file.path, bytes: content[index] }));
-    const extras = entry.deployParamsUrl ? [{ path: 'deploy_params.yml', bytes: deployParams }] : [];
+    const extras = [];
+    if (entry.deployParamsUrl) extras.push({ path: 'deploy_params.yml', bytes: deployParams });
+    if (entry.composeOverrideYaml) extras.push({ path: 'compose.override.yml', bytes: new TextEncoder().encode(entry.composeOverrideYaml) });
     status(`正在用 Rust/Wasm 打包 ${entry.name}…`);
     const bytes = await buildInWasm(encodeInput(packageYaml, manifestYaml, icon, files, extras));
     const url = URL.createObjectURL(new Blob([bytes], { type: 'application/x-tar' }));

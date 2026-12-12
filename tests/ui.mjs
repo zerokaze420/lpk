@@ -14,6 +14,9 @@ globalThis.document = { getElementById: id => elements.get(id), createElement: e
 const sources = JSON.parse(readFileSync('web/catalog.json', 'utf8'));
 const catalog = { ...sources, entries: sources.entries.map(({ packageYaml, manifestYaml, ...entry }) => ({
   ...entry,
+  ...(entry.repo === 'lazycat-contrib/adminer-lzcapp'
+    ? { composeOverrideYaml: 'services:\n  adminer:\n    cap_add:\n      - NET_ADMIN\n' }
+    : {}),
   packageUrl: `https://raw.githubusercontent.com/${entry.repo}/${entry.rev}/package.yml`,
   manifestUrl: `https://raw.githubusercontent.com/${entry.repo}/${entry.rev}/lzc-manifest.yml`,
 })) };
@@ -65,6 +68,8 @@ assert.ok(assetFetches >= 2);
 assert.equal(globalThis.downloaded, 'community.lazycat.app.adminer-v6.2.0.lpk');
 const lpk = Buffer.from(await globalThis.downloadedBlob.arrayBuffer());
 assert.ok(lpk.includes('deploy_params.yml'));
+assert.ok(lpk.includes('compose.override.yml'));
+assert.ok(lpk.includes('NET_ADMIN'));
 assert.ok(lpk.includes('content.tar'));
 URL.createObjectURL = originalCreate;
 console.log('Search, no match, and indexed LPK download tests passed');

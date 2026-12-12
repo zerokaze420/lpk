@@ -54,6 +54,35 @@ function rawUrl(repo, rev, path) {
   return `https://raw.githubusercontent.com/${repo}/${rev}/${path.split('/').map(encodeURIComponent).join('/')}`;
 }
 
+// lzc-cli copies the compose_override block into compose.override.yml verbatim.
+// Return null when the block uses YAML we cannot reproduce safely.
+export function extractComposeOverride(yaml) {
+  const lines = yaml.replace(/\r\n?/g, '\n').split('\n');
+  const start = lines.findIndex(line => /^compose_override\s*:(?:\s|$)/.test(line));
+  if (start < 0) return '';
+  const inline = lines[start].slice(lines[start].indexOf(':') + 1).replace(/\s+#.*$/, '').trim();
+  if (inline) return ['null', '~', '{}'].includes(inline) ? '' : null;
+  const body = [];
+  for (let index = start + 1; index < lines.length; index++) {
+    const line = lines[index];
+    if (!line.length) { body.push(line); continue; }
+    if (/^[ \t]/.test(line)) {
+      if (/^\t/.test(line)) return null;
+      body.push(line);
+      continue;
+    }
+    break;
+  }
+  while (body.length && !body.at(-1).trim()) body.pop();
+  if (!body.length) return '';
+  const indent = Math.min(...body.filter(line => line.trim()).map(line => line.match(/^ */)[0].length));
+  if (!indent) return null;
+  const block = body.map(line => line.length ? line.slice(indent) : '');
+  const first = block.find(line => line.trim() && !line.trim().startsWith('#'));
+  if (!first || !/^[^\s#-][^:]*:/.test(first)) return null;
+  return `${block.join('\n').trimEnd()}\n`;
+}
+
 export function entryFromFiles({ repo, rev, stars, packageYaml, manifestYaml, buildYaml = '', tree = [] }) {
   if (!packageYaml || !manifestYaml || !rev) return null;
   const id = rootScalar(packageYaml, 'package');
@@ -63,7 +92,9 @@ export function entryFromFiles({ repo, rev, stars, packageYaml, manifestYaml, bu
   if (!/^application:\s*$/m.test(manifestYaml) || !/^\s+subdomain:\s*\S+/m.test(manifestYaml)) return null;
   if (/^\s*image:\s*['"]?embed:/m.test(manifestYaml)) return null;
   if (/#@build\b/.test(manifestYaml)) return null;
-  if (/^(buildscript|images|resource_exports|browser-extension|ai-pod-service|envs|pkg_id|compose_override):/m.test(buildYaml)) return null;
+  if (/^(buildscript|images|resource_exports|browser-extension|ai-pod-service|envs|pkg_id):/m.test(buildYaml)) return null;
+  const composeOverrideYaml = extractComposeOverride(buildYaml);
+  if (composeOverrideYaml === null) return null;
   const manifestPath = rootScalar(buildYaml, 'manifest');
   if (manifestPath && safeRelative(manifestPath) !== 'lzc-manifest.yml') return null;
   const contentdir = rootScalar(buildYaml, 'contentdir');
@@ -85,6 +116,7 @@ export function entryFromFiles({ repo, rev, stars, packageYaml, manifestYaml, bu
     iconUrl: iconPath ? rawUrl(repo, rev, iconPath) : null,
     contentFiles: content.map(file => ({ path: file.path.slice(contentPath.length + 1), url: rawUrl(repo, rev, file.path), size: file.size || 0 })),
     deployParamsUrl: paths.has('lzc-deploy-params.yml') ? rawUrl(repo, rev, 'lzc-deploy-params.yml') : null,
+    composeOverrideYaml: composeOverrideYaml || null,
   };
 }
 

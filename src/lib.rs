@@ -182,20 +182,29 @@ pub fn pack(data: &[u8]) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn input(files: &[(&str, &[u8])]) -> Vec<u8> {
+    fn input(files: &[(&str, &[u8])], extras: &[(&str, &[u8])]) -> Vec<u8> {
         let mut out = Vec::new();
         for value in [b"package: cloud.lazycat.app.demo\nversion: 1.0.0\n".as_slice(), b"application:\n  subdomain: demo\n".as_slice(), b"".as_slice()] {
             out.extend_from_slice(&(value.len() as u32).to_le_bytes()); out.extend_from_slice(value);
         }
         out.extend_from_slice(&(files.len() as u32).to_le_bytes());
         for (path, bytes) in files { for value in [path.as_bytes(), *bytes] { out.extend_from_slice(&(value.len() as u32).to_le_bytes()); out.extend_from_slice(value); } }
+        out.extend_from_slice(&(extras.len() as u32).to_le_bytes());
+        for (path, bytes) in extras { for value in [path.as_bytes(), *bytes] { out.extend_from_slice(&(value.len() as u32).to_le_bytes()); out.extend_from_slice(value); } }
         out
     }
     #[test] fn v2_contains_nested_tar() {
-        let bytes = pack(&input(&[("dist/index.html", b"hello")])).unwrap();
+        let bytes = pack(&input(&[("dist/index.html", b"hello")], &[])).unwrap();
         assert!(bytes.windows(11).any(|w| w == b"content.tar"));
         assert!(bytes.windows(17).any(|w| w == b"./dist/index.html"));
         assert_eq!(bytes.len() % 512, 0);
     }
-    #[test] fn rejects_traversal() { assert!(pack(&input(&[("../bad", b"x")])).is_err()); }
+    #[test] fn includes_compose_override() {
+        let compose = b"services:\n  demo:\n    cap_add:\n      - NET_ADMIN\n";
+        let bytes = pack(&input(&[], &[("compose.override.yml", compose)])).unwrap();
+        assert!(bytes.windows(20).any(|w| w == b"compose.override.yml"));
+        assert!(bytes.windows(9).any(|w| w == b"NET_ADMIN"));
+    }
+    #[test] fn rejects_unknown_extra() { assert!(pack(&input(&[], &[("evil.yml", b"x")])).is_err()); }
+    #[test] fn rejects_traversal() { assert!(pack(&input(&[("../bad", b"x")], &[])).is_err()); }
 }

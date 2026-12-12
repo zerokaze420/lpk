@@ -8,14 +8,17 @@ const bytes = readFileSync('target/wasm32-unknown-unknown/release/browser_lpk.wa
 const { instance } = await WebAssembly.instantiate(bytes);
 const wasm = instance.exports;
 const encoder = new TextEncoder();
+const compose = 'services:\n  demo:\n    cap_add:\n      - NET_ADMIN\n';
 const pieces = [
   encoder.encode('package: cloud.lazycat.app.demo\nversion: 1.0.0\n'),
   encoder.encode('application:\n  subdomain: demo\n  image: docker.io/library/nginx:stable\n'),
   new Uint8Array(),
   encoder.encode('dist/index.html'),
   encoder.encode('<h1>Hello</h1>'),
+  encoder.encode('compose.override.yml'),
+  encoder.encode(compose),
 ];
-const total = pieces.reduce((sum, part) => sum + 4 + part.length, 4);
+const total = pieces.reduce((sum, part) => sum + 4 + part.length, 8);
 const input = new Uint8Array(total);
 const view = new DataView(input.buffer);
 let offset = 0;
@@ -24,7 +27,12 @@ for (let index = 0; index < 3; index++) {
   input.set(pieces[index], offset); offset += pieces[index].length;
 }
 view.setUint32(offset, 1, true); offset += 4;
-for (let index = 3; index < pieces.length; index++) {
+for (let index = 3; index < 5; index++) {
+  view.setUint32(offset, pieces[index].length, true); offset += 4;
+  input.set(pieces[index], offset); offset += pieces[index].length;
+}
+view.setUint32(offset, 1, true); offset += 4;
+for (let index = 5; index < pieces.length; index++) {
   view.setUint32(offset, pieces[index].length, true); offset += 4;
   input.set(pieces[index], offset); offset += pieces[index].length;
 }
@@ -40,7 +48,10 @@ try {
   writeFileSync(path, archive);
   const outer = spawnSync('tar', ['tf', path], { encoding: 'utf8' });
   assert.equal(outer.status, 0, outer.stderr);
-  assert.deepEqual(outer.stdout.trim().split('\n'), ['package.yml', 'manifest.yml', 'content.tar']);
+  assert.deepEqual(outer.stdout.trim().split('\n'), ['package.yml', 'manifest.yml', 'compose.override.yml', 'content.tar']);
+  const override = spawnSync('tar', ['xOf', path, 'compose.override.yml'], { encoding: 'utf8' });
+  assert.equal(override.status, 0, override.stderr);
+  assert.equal(override.stdout, compose);
   const nested = spawnSync('tar', ['xOf', path, 'content.tar']);
   assert.equal(nested.status, 0, nested.stderr?.toString());
   const contentPath = join(directory, 'content.tar');

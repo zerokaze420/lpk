@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 process.env.GH_TOKEN = 'fixture';
 process.env.LPK_INDEX_SKIP_LINT = '1';
 process.env.LPK_INDEX_SEARCH_INTERVAL_MS = '0';
-const { collect, entryFromFiles } = await import('../tools/catalog.mjs');
+const { collect, entryFromFiles, extractComposeOverride } = await import('../tools/catalog.mjs');
 const packageYaml = 'package: community.lazycat.app.adminer\nversion: 6.2.0\nname: Adminer\n';
 const manifestYaml = 'application:\n  subdomain: adminer\nservices:\n  adminer:\n    image: docker.io/library/adminer:latest\n';
 const buildYaml = 'manifest: ./lzc-manifest.yml\nicon: ./icon.png\ncontentdir: ./content\n';
@@ -12,8 +12,18 @@ const tree = [
   { path: 'content/licenses/LICENSE', type: 'blob', mode: '100644', size: 100 },
   { path: 'lzc-deploy-params.yml', type: 'blob', mode: '100644', size: 100 },
 ];
-assert.equal(entryFromFiles({ repo: 'lazycat-contrib/adminer-lzcapp', rev: 'a'.repeat(40), stars: 1, packageYaml, manifestYaml, buildYaml, tree }).contentFiles.length, 1);
-assert.equal(entryFromFiles({ repo: 'lazycat-contrib/adminer-lzcapp', rev: 'a'.repeat(40), stars: 1, packageYaml, manifestYaml, buildYaml: buildYaml + 'buildscript: npm run build\n', tree }), null);
+const base = { repo: 'lazycat-contrib/adminer-lzcapp', rev: 'a'.repeat(40), stars: 1, packageYaml, manifestYaml, tree };
+assert.equal(entryFromFiles({ ...base, buildYaml }).contentFiles.length, 1);
+assert.equal(entryFromFiles({ ...base, buildYaml }).composeOverrideYaml, null);
+assert.equal(entryFromFiles({ ...base, buildYaml: buildYaml + 'buildscript: npm run build\n' }), null);
+const composeYaml = `${buildYaml}compose_override:\n  services:\n    adminer:\n      devices:\n        - /dev/net/tun:/dev/net/tun\n\n# trailing comment\n`;
+const withCompose = entryFromFiles({ ...base, buildYaml: composeYaml });
+assert.equal(withCompose.composeOverrideYaml, 'services:\n  adminer:\n    devices:\n      - /dev/net/tun:/dev/net/tun\n');
+assert.equal(entryFromFiles({ ...base, buildYaml: `${buildYaml}compose_override: { services: {} }\n` }), null);
+assert.equal(entryFromFiles({ ...base, buildYaml: `${buildYaml}compose_override: null\n` }).composeOverrideYaml, null);
+assert.equal(extractComposeOverride(''), '');
+assert.equal(extractComposeOverride('compose_override:\n'), '');
+assert.equal(extractComposeOverride('compose_override:\n\tservices: {}\n'), null);
 let activeTrees = 0;
 let peakTrees = 0;
 let splitSearches = 0;
