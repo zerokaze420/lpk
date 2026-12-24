@@ -47,19 +47,31 @@ globalThis.fetch = async (url, options) => {
     if (query.includes('created:')) splitSearches++;
     if (query === '懒猫微服' && !new URL(path).searchParams.has('sort')) searchedDailyDescription = true;
     if (query === 'lzc-app in:name' || query === fullWindow) data = { items: [], total_count: 1001 };
-    else if (query === '懒猫微服') data = { items: [{ full_name: 'LCMD-MicroServer/mediary-scout-lazcapp', stargazers_count: 0, owner: { login: 'LCMD-MicroServer' }, description: 'mediary-scout 懒猫微服版本' }], total_count: 1 };
+    else if (query === '懒猫微服') data = {
+      items: [
+        { full_name: 'LCMD-MicroServer/mediary-scout-lazcapp', stargazers_count: 0, owner: { login: 'LCMD-MicroServer' }, description: 'mediary-scout 懒猫微服版本' },
+        { full_name: 'ghost/missing-repo', stargazers_count: 0, owner: { login: 'ghost' }, description: 'deleted after indexing' },
+      ],
+      total_count: 2,
+    };
     else data = { items: [], total_count: 0 };
   }
   else if (path.endsWith('/graphql')) {
     const entries = {};
+    const errors = [];
     for (const match of JSON.parse(options.body).query.matchAll(/r(\d+): repository\(owner:"([^"]+)",name:"([^"]+)"\)/g)) {
       const repo = `${match[2]}/${match[3]}`;
+      if (repo === 'ghost/missing-repo') {
+        entries[`r${match[1]}`] = null;
+        errors.push({ type: 'NOT_FOUND', path: [`r${match[1]}`], message: `Could not resolve to a Repository with the name '${repo}'.` });
+        continue;
+      }
       entries[`r${match[1]}`] = {
         defaultBranchRef: { target: { oid: 'a'.repeat(40) } },
         package: { text: packageYaml }, manifest: { text: manifestYaml }, build: { text: buildYaml },
       };
     }
-    data = { data: entries };
+    data = errors.length ? { data: entries, errors } : { data: entries };
   } else if (path.includes('/git/trees/')) {
     activeTrees++;
     peakTrees = Math.max(peakTrees, activeTrees);
@@ -93,7 +105,16 @@ assert.equal(incremental.count, 4);
 assert.equal(searchedDailyDescription, true);
 assert.equal(peakTrees, 1);
 assert.equal(incremental.entries.some(entry => entry.repo === 'LCMD-MicroServer/mediary-scout-lazcapp'), true);
+assert.equal(incremental.entries.some(entry => entry.repo === 'ghost/missing-repo'), false);
 assert.equal(incremental.entries.every(entry => entry.rev === 'a'.repeat(40)), true);
 assert.equal(incremental.entries[0].author, 'Adminer Team');
 assert.equal(incremental.entries[0].contentFiles.length, 1);
+const originalFetch = globalThis.fetch;
+globalThis.fetch = async (url, options) => {
+  if (String(url).endsWith('/graphql')) {
+    return { ok: true, status: 200, json: async () => ({ data: {}, errors: [{ type: 'FORBIDDEN', message: 'API rate limit exceeded' }] }) };
+  }
+  return originalFetch(url, options);
+};
+await assert.rejects(() => collect({ full: false }), /API rate limit exceeded/);
 console.log('Repository discovery, incremental reuse, and LPK v2 filtering test passed');

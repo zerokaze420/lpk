@@ -247,7 +247,13 @@ async function blobs(batch) {
     return `r${index}: repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}) { defaultBranchRef { target { oid } } owner { login } description createdAt pushedAt stargazerCount package:object(expression:"HEAD:package.yml") {... on Blob { text }} manifest:object(expression:"HEAD:lzc-manifest.yml") {... on Blob { text }} build:object(expression:"HEAD:lzc-build.yml") {... on Blob { text }} }`;
   });
   const data = await github('/graphql', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query: `query { ${fields.join(' ')} }` }) });
-  if (data.errors?.length) throw Error(data.errors.map(error => error.message).join('; '));
+  if (data.errors?.length) {
+    const fatal = data.errors.filter(error => error.type !== 'NOT_FOUND');
+    for (const error of data.errors) {
+      if (error.type === 'NOT_FOUND') console.error(`skipping missing repository: ${error.message}`);
+    }
+    if (fatal.length || !data.data) throw Error((fatal.length ? fatal : data.errors).map(error => error.message).join('; '));
+  }
   return data.data || {};
 }
 
