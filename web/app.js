@@ -7,6 +7,8 @@ const FILTERS = [
   { id: 'hot', label: '热门' },
   { id: 'new', label: '最近创建' },
   { id: 'recent', label: '最近更新' },
+  { id: 'v1', label: 'LPK V1' },
+  { id: 'v2', label: 'LPK V2' },
 ];
 let activeFilter = 'all';
 let catalogPromise;
@@ -89,6 +91,7 @@ function withinDays(value, days) {
 }
 
 function passesFilter(entry) {
+  if (activeFilter === 'v1' || activeFilter === 'v2') return activeFilter === `v${entry.lpkVersion ?? 2}`;
   if (activeFilter === 'hot') return (entry.stars || 0) > 0;
   if (activeFilter === 'new') return withinDays(entry.createdAt, 30);
   if (activeFilter === 'recent') return withinDays(entry.pushedAt, 30);
@@ -128,7 +131,7 @@ function appCard(entry) {
   head.append(appIcon(entry));
   const title = el('div', 'app-card-title');
   const nameRow = el('div', 'app-name-row');
-  nameRow.append(el('h3', '', entry.name), el('span', 'version', `v${entry.version}`));
+  nameRow.append(el('h3', '', entry.name), el('span', 'version', `v${entry.version} · LPK V${entry.lpkVersion ?? 2}`));
   title.append(nameRow, el('span', 'package-id', entry.id));
   head.append(title);
 
@@ -166,7 +169,7 @@ export async function search() {
     const filterLabel = FILTERS.find(filter => filter.id === activeFilter)?.label || '全部';
     $('listTitle').textContent = query ? '搜索结果' : filterLabel;
     $('resultCount').textContent = `${entries.length} 个应用`;
-    status(query && !entries.length ? '没有找到匹配的 LPK v2 项目' : '');
+    status(query && !entries.length ? '没有找到匹配的 LPK 项目' : '');
   } catch (error) { status(error.message, true); }
 }
 
@@ -437,14 +440,15 @@ export async function download(entry, button) {
     status(`正在读取 ${entry.repo} 的清单和项目文件…`);
     const root = `https://raw.githubusercontent.com/${entry.repo}/${entry.rev}`;
     const [packageBytes, manifestBytes, icon, deployParams, ...content] = await Promise.all([
-      asset(entry.packageUrl || `${root}/package.yml`),
+      entry.lpkVersion === 1 ? null : asset(entry.packageUrl || `${root}/package.yml`),
       asset(entry.manifestUrl || `${root}/lzc-manifest.yml`),
       entry.iconUrl ? asset(entry.iconUrl) : Promise.resolve(new Uint8Array()),
       entry.deployParamsUrl ? asset(entry.deployParamsUrl) : Promise.resolve(new Uint8Array()),
       ...(entry.contentFiles || []).map(file => asset(file.url)),
     ]);
     const decoder = new TextDecoder('utf-8', { fatal: true });
-    const packageYaml = decoder.decode(packageBytes);
+    const packageYaml = packageBytes === null ? '' : decoder.decode(packageBytes);
+    if (packageBytes !== null && !packageYaml.trim()) throw Error('package.yml 为空');
     const manifestYaml = decoder.decode(manifestBytes);
     const files = (entry.contentFiles || []).map((file, index) => ({ path: file.path, bytes: content[index] }));
     const extras = [];
@@ -452,7 +456,7 @@ export async function download(entry, button) {
     if (entry.composeOverrideYaml) extras.push({ path: 'compose.override.yml', bytes: new TextEncoder().encode(entry.composeOverrideYaml) });
     status(`正在用 Rust/Wasm 打包 ${entry.name}…`);
     const bytes = await buildInWasm(encodeInput(packageYaml, manifestYaml, icon, files, extras));
-    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/x-tar' }));
+    const url = URL.createObjectURL(new Blob([bytes], { type: entry.lpkVersion === 1 ? 'application/zip' : 'application/x-tar' }));
     const link = document.createElement('a');
     link.href = url; link.download = `${entry.id}-v${entry.version}.lpk`; link.click();
     setTimeout(() => URL.revokeObjectURL(url), 60_000);

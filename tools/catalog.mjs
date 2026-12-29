@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Collect public LPK v2 source projects. Only index layouts the browser packer supports.
+// Collect public LPK v1/v2 source projects. Only index layouts the browser packer supports.
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -85,22 +85,29 @@ export function extractComposeOverride(yaml) {
   return `${block.join('\n').trimEnd()}\n`;
 }
 
+function manifestFile(buildYaml) {
+  const path = safeRelative(rootScalar(buildYaml, 'manifest') || 'lzc-manifest.yml');
+  return path === 'lzc-manifest.yml' || path === 'manifest.yml' ? path : null;
+}
+
 export function entryFromFiles({ repo, rev, stars, owner, description = '', createdAt = null, pushedAt = null, packageYaml, manifestYaml, buildYaml = '', tree = [] }) {
-  if (!packageYaml || !manifestYaml || !rev) return null;
-  const id = rootScalar(packageYaml, 'package');
-  const version = rootScalar(packageYaml, 'version');
-  const name = rootScalar(packageYaml, 'name') || id.split('.').at(-1);
-  const author = rootScalar(packageYaml, 'author') || owner || repo.split('/')[0];
-  const summary = rootScalar(packageYaml, 'description') || description;
-  if (!/^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$/.test(id) || !version || !name) return null;
+  if (!manifestYaml || !rev) return null;
+  const lpkVersion = packageYaml == null ? 1 : 2;
+  const metadata = packageYaml ?? manifestYaml;
+  const id = rootScalar(metadata, 'package');
+  const version = rootScalar(metadata, 'version');
+  const name = rootScalar(metadata, 'name') || id.split('.').at(-1);
+  const author = rootScalar(metadata, 'author') || owner || repo.split('/')[0];
+  const summary = rootScalar(metadata, 'description') || description;
+  if (!/^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$/.test(id) || !/^[a-zA-Z0-9.+_-]+$/.test(version) || !name) return null;
   if (!/^application:\s*$/m.test(manifestYaml) || !/^\s+subdomain:\s*\S+/m.test(manifestYaml)) return null;
   if (/^\s*image:\s*['"]?embed:/m.test(manifestYaml)) return null;
   if (/#@build\b/.test(manifestYaml)) return null;
   if (/^(buildscript|images|resource_exports|browser-extension|ai-pod-service|envs|pkg_id):/m.test(buildYaml)) return null;
   const composeOverrideYaml = extractComposeOverride(buildYaml);
   if (composeOverrideYaml === null) return null;
-  const manifestPath = rootScalar(buildYaml, 'manifest');
-  if (manifestPath && safeRelative(manifestPath) !== 'lzc-manifest.yml') return null;
+  const manifestPath = manifestFile(buildYaml);
+  if (!manifestPath) return null;
   const contentdir = rootScalar(buildYaml, 'contentdir');
   const icon = rootScalar(buildYaml, 'icon');
   const contentPath = contentdir ? safeRelative(contentdir) : '';
@@ -117,12 +124,12 @@ export function entryFromFiles({ repo, rev, stars, owner, description = '', crea
     owner: owner || repo.split('/')[0],
     author,
     description: summary,
-    homepage: rootScalar(packageYaml, 'homepage') || null,
+    homepage: rootScalar(metadata, 'homepage') || null,
     createdAt,
     pushedAt,
-    packageYaml, manifestYaml,
-    packageUrl: rawUrl(repo, rev, 'package.yml'),
-    manifestUrl: rawUrl(repo, rev, 'lzc-manifest.yml'),
+    lpkVersion, packageYaml: packageYaml ?? '', manifestYaml,
+    packageUrl: lpkVersion === 2 ? rawUrl(repo, rev, 'package.yml') : null,
+    manifestUrl: rawUrl(repo, rev, manifestPath),
     iconUrl: iconPath ? rawUrl(repo, rev, iconPath) : null,
     contentFiles: content.map(file => ({ path: file.path.slice(contentPath.length + 1), url: rawUrl(repo, rev, file.path), size: file.size || 0 })),
     deployParamsUrl: paths.has('lzc-deploy-params.yml') ? rawUrl(repo, rev, 'lzc-deploy-params.yml') : null,
@@ -133,7 +140,7 @@ export function entryFromFiles({ repo, rev, stars, owner, description = '', crea
 function passesLzcLint(entry) {
   const dir = mkdtempSync(join(tmpdir(), 'lpk-index-'));
   try {
-    writeFileSync(join(dir, 'package.yml'), entry.packageYaml);
+    if (entry.lpkVersion === 2) writeFileSync(join(dir, 'package.yml'), entry.packageYaml);
     writeFileSync(join(dir, 'lzc-manifest.yml'), entry.manifestYaml);
     writeFileSync(join(dir, 'lzc-build.yml'), 'manifest: ./lzc-manifest.yml\n');
     const result = spawnSync('lzc-cli', ['project', 'lint', dir], { encoding: 'utf8', timeout: 15_000 });
@@ -244,7 +251,7 @@ async function searchCandidates(previous = [], full = true) {
 async function blobs(batch) {
   const fields = batch.map(({ repo }, index) => {
     const [owner, name] = repo.split('/');
-    return `r${index}: repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}) { defaultBranchRef { target { oid } } owner { login } description createdAt pushedAt stargazerCount package:object(expression:"HEAD:package.yml") {... on Blob { text }} manifest:object(expression:"HEAD:lzc-manifest.yml") {... on Blob { text }} build:object(expression:"HEAD:lzc-build.yml") {... on Blob { text }} }`;
+    return `r${index}: repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}) { defaultBranchRef { target { oid } } owner { login } description createdAt pushedAt stargazerCount package:object(expression:"HEAD:package.yml") {... on Blob { text }} manifest:object(expression:"HEAD:lzc-manifest.yml") {... on Blob { text }} legacyManifest:object(expression:"HEAD:manifest.yml") {... on Blob { text }} build:object(expression:"HEAD:lzc-build.yml") {... on Blob { text }} }`;
   });
   const data = await github('/graphql', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query: `query { ${fields.join(' ')} }` }) });
   if (data.errors?.length) {
@@ -272,7 +279,13 @@ export async function collect({ previous = [], full = true } = {}) {
       for (let index = worker; index < batch.length; index += concurrency) {
         try {
           const source = result[`r${index}`];
-          if (!source?.package?.text || !source?.manifest?.text) continue;
+          if (!source) continue;
+          const buildYaml = source.build?.text || '';
+          const path = manifestFile(buildYaml);
+          const manifestYaml = path === 'manifest.yml' ? source.legacyManifest?.text : source.manifest?.text;
+          if (!path || !manifestYaml || (source.package != null && !source.package.text)) continue;
+          // Skip unrelated manifests before spending a GitHub tree request.
+          if (!source.package && !rootScalar(manifestYaml, 'package')) continue;
           const rev = source.defaultBranchRef?.target?.oid;
           if (!rev) continue;
           const metadata = {
@@ -286,6 +299,7 @@ export async function collect({ previous = [], full = true } = {}) {
           if (cached && cached.rev === rev) {
             const entry = {
               ...cached,
+              lpkVersion: cached.lpkVersion ?? 2,
               stars: metadata.stars ?? cached.stars ?? 0,
               owner: metadata.owner || cached.owner || cached.repo.split('/')[0],
               description: cached.description || metadata.description || '',
@@ -299,7 +313,7 @@ export async function collect({ previous = [], full = true } = {}) {
           }
           const tree = await github(`/repos/${batch[index].repo}/git/trees/${rev}?recursive=1`);
           if (tree.truncated) continue;
-          const entry = entryFromFiles({ ...batch[index], ...metadata, rev, packageYaml: source.package.text, manifestYaml: source.manifest.text, buildYaml: source.build?.text || '', tree: tree.tree });
+          const entry = entryFromFiles({ ...batch[index], ...metadata, rev, packageYaml: source.package?.text, manifestYaml, buildYaml, tree: tree.tree });
           if (entry && passesIndexLint(entry)) entries[index] = entry;
         } catch (error) { console.error(`skip ${batch[index].repo}: ${error.message}`); }
         finally {
@@ -323,7 +337,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   if (existsSync(output)) {
     try { previous = JSON.parse(readFileSync(output, 'utf8')).entries || []; } catch { console.error(`${output} is not a valid catalog; running full discovery`); }
   }
-  const full = process.env.LPK_INDEX_FULL === '1' || !previous.length || new Date().getUTCDay() === 0;
+  const full = process.env.LPK_INDEX_FULL === '1' || !previous.length || previous.every(entry => entry.lpkVersion == null) || new Date().getUTCDay() === 0;
   console.error(`${full ? 'full' : 'incremental'} discovery with ${previous.length} known entries`);
   collect({ previous, full }).then(catalog => { writeFileSync(output, `${JSON.stringify(catalog)}\n`); console.error(`wrote ${catalog.count} entries to ${output}`); }).catch(error => { console.error(error); process.exitCode = 1; });
 }

@@ -15,6 +15,7 @@ required-features = ["native-lint"]
 native-lint = ["dep:yaml-rust"]
 
 [dependencies]
+zip = { version = "0.6.6", default-features = false, features = ["deflate"] }
 yaml-rust = { path = "vendor/yaml-rust", optional = true }
 
 [patch.crates-io]

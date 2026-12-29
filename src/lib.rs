@@ -1,4 +1,6 @@
+use std::io::{Cursor, Write};
 use std::sync::Mutex;
+use zip::{write::FileOptions, CompressionMethod, ZipWriter};
 
 static RESULT: Mutex<(Vec<u8>, bool)> = Mutex::new((Vec::new(), false));
 const MAX_INPUT: usize = 512 * 1024 * 1024;
@@ -65,12 +67,13 @@ fn scalar<'a>(yaml: &'a str, key: &str) -> Option<&'a str> {
 }
 
 fn validate(package: &str, manifest: &str, icon: &[u8], files: &[(&str, &[u8])]) -> Result<(), String> {
-    let id = scalar(package, "package").ok_or("package.yml 缺少 package")?;
+    let metadata = if package.is_empty() { manifest } else { package };
+    let id = scalar(metadata, "package").ok_or("缺少顶层 package")?;
     if !id.split('.').all(|part| {
         let mut chars = part.chars();
         matches!(chars.next(), Some('a'..='z')) && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
     }) { return Err("package ID 格式无效".into()); }
-    let version = scalar(package, "version").ok_or("package.yml 缺少 version")?;
+    let version = scalar(metadata, "version").ok_or("缺少顶层 version")?;
     if !version.chars().all(|c| c.is_ascii_alphanumeric() || ".+-_".contains(c)) { return Err("version 格式无效".into()); }
     if !manifest.contains("application:") || !manifest.contains("subdomain:") { return Err("manifest.yml 缺少 application.subdomain".into()); }
     if manifest.contains("embed:") { return Err("本工具只支持远程镜像引用，不能使用 embed:".into()); }
@@ -153,13 +156,14 @@ pub fn pack(data: &[u8]) -> Result<Vec<u8>, String> {
     }
     if reader.pos != data.len() { return Err("输入含多余数据".into()); }
     validate(package, manifest, icon, &files)?;
-    let mut outer = Vec::new();
-    append(&mut outer, "package.yml", package.as_bytes(), false)?;
-    append(&mut outer, "manifest.yml", manifest.as_bytes(), false)?;
-    if !icon.is_empty() { append(&mut outer, "icon.png", icon, false)?; }
-    for (name, bytes) in extras { append(&mut outer, name, bytes, false)?; }
+    // An empty package field represents a V1 project with inline metadata.
+    let mut entries = Vec::new();
+    if !package.is_empty() { entries.push(("package.yml", package.as_bytes())); }
+    entries.push(("manifest.yml", manifest.as_bytes()));
+    if !icon.is_empty() { entries.push(("icon.png", icon)); }
+    entries.extend(extras);
+    let mut content = Vec::new();
     if !files.is_empty() {
-        let mut content = Vec::new();
         append(&mut content, "./", &[], true)?;
         let mut dirs = std::collections::BTreeSet::new();
         for (path, _) in &files {
@@ -173,18 +177,39 @@ pub fn pack(data: &[u8]) -> Result<Vec<u8>, String> {
         sorted.sort_by_key(|(path, _)| *path);
         for (path, bytes) in sorted { append(&mut content, &format!("./{path}"), bytes, false)?; }
         finish(&mut content);
-        append(&mut outer, "content.tar", &content, false)?;
+        entries.push(("content.tar", &content));
+    }
+    if package.is_empty() {
+        return pack_v1(entries).map_err(|err| format!("V1 ZIP 打包失败: {err}"));
+    }
+    let mut outer = Vec::new();
+    for (name, bytes) in entries {
+        append(&mut outer, name, bytes, false)?;
     }
     finish(&mut outer);
     Ok(outer)
+}
+
+fn pack_v1(mut entries: Vec<(&str, &[u8])>) -> zip::result::ZipResult<Vec<u8>> {
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    let options = FileOptions::default().compression_method(CompressionMethod::Deflated);
+    entries.sort_unstable_by_key(|entry| entry.0);
+    for (name, bytes) in entries {
+        writer.start_file(name, options)?;
+        writer.write_all(bytes)?;
+    }
+    Ok(writer.finish()?.into_inner())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     fn input(files: &[(&str, &[u8])], extras: &[(&str, &[u8])]) -> Vec<u8> {
+        project_input(b"package: cloud.lazycat.app.demo\nversion: 1.0.0\n", b"application:\n  subdomain: demo\n", files, extras)
+    }
+    fn project_input(package: &[u8], manifest: &[u8], files: &[(&str, &[u8])], extras: &[(&str, &[u8])]) -> Vec<u8> {
         let mut out = Vec::new();
-        for value in [b"package: cloud.lazycat.app.demo\nversion: 1.0.0\n".as_slice(), b"application:\n  subdomain: demo\n".as_slice(), b"".as_slice()] {
+        for value in [package, manifest, b""] {
             out.extend_from_slice(&(value.len() as u32).to_le_bytes()); out.extend_from_slice(value);
         }
         out.extend_from_slice(&(files.len() as u32).to_le_bytes());
@@ -192,6 +217,21 @@ mod tests {
         out.extend_from_slice(&(extras.len() as u32).to_le_bytes());
         for (path, bytes) in extras { for value in [path.as_bytes(), *bytes] { out.extend_from_slice(&(value.len() as u32).to_le_bytes()); out.extend_from_slice(value); } }
         out
+    }
+    #[test]
+    fn v1_preserves_extras_without_content() {
+        use std::io::Read;
+        let manifest = b"package: cloud.demo\nversion: 1.0.0\napplication:\n  subdomain: demo\n";
+        let extras = [("deploy_params.yml", b"params: []".as_slice()),
+                      ("compose.override.yml", b"services: {}".as_slice())];
+        let data = project_input(b"", manifest, &[], &extras);
+        let mut archive = zip::ZipArchive::new(Cursor::new(pack(&data).unwrap())).unwrap();
+        assert_eq!(archive.len(), 3);
+        for (name, expected) in extras {
+            let mut bytes = Vec::new();
+            archive.by_name(name).unwrap().read_to_end(&mut bytes).unwrap();
+            assert_eq!(bytes, expected);
+        }
     }
     #[test] fn v2_contains_nested_tar() {
         let bytes = pack(&input(&[("dist/index.html", b"hello")], &[])).unwrap();

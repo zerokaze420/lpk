@@ -15,6 +15,12 @@ const tree = [
 const base = { repo: 'lazycat-contrib/adminer-lzcapp', rev: 'a'.repeat(40), stars: 1, owner: 'lazycat-contrib', description: 'repo description', createdAt: '2024-01-01T00:00:00Z', pushedAt: '2026-12-01T00:00:00Z', packageYaml, manifestYaml, tree };
 const plain = entryFromFiles({ ...base, buildYaml });
 assert.equal(plain.contentFiles.length, 1);
+assert.equal(plain.lpkVersion, 2);
+const legacy = { ...base, packageYaml: null, manifestYaml: packageYaml + manifestYaml };
+assert.equal(entryFromFiles(legacy).lpkVersion, 1);
+assert.equal(entryFromFiles({ ...legacy, packageYaml: '' }), null);
+assert.equal(entryFromFiles({ ...base, packageYaml: null }), null);
+assert.equal(entryFromFiles({ ...legacy, manifestYaml: legacy.manifestYaml.replace('docker.io/', 'embed:') }), null);
 assert.equal(plain.composeOverrideYaml, null);
 assert.equal(plain.owner, 'lazycat-contrib');
 assert.equal(plain.author, 'Adminer Team');
@@ -68,7 +74,9 @@ globalThis.fetch = async (url, options) => {
       }
       entries[`r${match[1]}`] = {
         defaultBranchRef: { target: { oid: 'a'.repeat(40) } },
-        package: { text: packageYaml }, manifest: { text: manifestYaml }, build: { text: buildYaml },
+        ...(repo.startsWith('LCMD-') ? { package: null, legacyManifest: { text: legacy.manifestYaml } }
+          : { package: { text: packageYaml }, manifest: { text: manifestYaml } }),
+        build: { text: repo.startsWith('LCMD-') ? buildYaml.replace('lzc-manifest.yml', 'manifest.yml') : buildYaml },
       };
     }
     data = errors.length ? { data: entries, errors } : { data: entries };
@@ -90,8 +98,12 @@ assert.equal(catalog.entries.some(entry => entry.repo === 'LCMD-MicroServer/medi
 assert.equal(catalog.entries[0].id, 'community.lazycat.app.adminer');
 assert.equal(catalog.entries[0].packageYaml, undefined);
 assert.equal(catalog.entries[0].manifestYaml, undefined);
-assert.match(catalog.entries[0].packageUrl, /\/package.yml$/);
-assert.match(catalog.entries[0].manifestUrl, /\/lzc-manifest.yml$/);
+const v1 = catalog.entries.find(entry => entry.lpkVersion === 1);
+assert.equal(v1.packageUrl, null);
+assert.ok(v1.manifestUrl.endsWith('/manifest.yml'));
+assert.equal(v1.author, 'Adminer Team');
+assert.match(catalog.entries.find(entry => entry.lpkVersion === 2).packageUrl, /\/package.yml$/);
+assert.match(catalog.entries.find(entry => entry.lpkVersion === 2).manifestUrl, /\/lzc-manifest.yml$/);
 assert.equal(catalog.entries[0].deployParamsUrl?.includes('/lzc-deploy-params.yml'), true);
 assert.equal(catalog.stats.kpis.count, 4);
 assert.equal(catalog.stats.kpis.sources, 2);
@@ -117,4 +129,4 @@ globalThis.fetch = async (url, options) => {
   return originalFetch(url, options);
 };
 await assert.rejects(() => collect({ full: false }), /API rate limit exceeded/);
-console.log('Repository discovery, incremental reuse, and LPK v2 filtering test passed');
+console.log('Repository discovery, incremental reuse, and LPK V1/V2 filtering test passed');

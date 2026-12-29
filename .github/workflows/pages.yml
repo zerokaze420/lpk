@@ -48,8 +48,9 @@ jobs:
           node tests/catalog.mjs
           node tests/stats.mjs
           node tests/smoke.mjs
+          node tests/v1.mjs
           node tests/ui.mjs
-      - name: Refresh public LPK v2 index
+      - name: Refresh public LPK V1/V2 index
         env:
           GH_TOKEN: ${{ github.token }}
           LPK_INDEX_FULL: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}

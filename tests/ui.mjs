@@ -52,6 +52,9 @@ const catalog = {
     manifestUrl: `https://raw.githubusercontent.com/${entry.repo}/${entry.rev}/lzc-manifest.yml`,
   })),
 };
+const pinry = catalog.entries.find(entry => entry.name === 'Pinry');
+pinry.lpkVersion = 1;
+pinry.packageUrl = null;
 const adminer = sources.entries.find(entry => entry.name === 'Adminer');
 let assetFetches = 0;
 globalThis.fetch = async url => {
@@ -64,6 +67,13 @@ globalThis.fetch = async url => {
   }
   if (String(url).startsWith('https://raw.githubusercontent.com/')) {
     assetFetches++;
+    if (String(url).startsWith(pinry.manifestUrl.slice(0, -'lzc-manifest.yml'.length))) {
+      assert.ok(!url.endsWith('/package.yml'));
+      if (url === pinry.manifestUrl) {
+        const source = sources.entries.find(entry => entry.name === 'Pinry');
+        return { ok: true, arrayBuffer: async () => new TextEncoder().encode(source.packageYaml + source.manifestYaml).buffer };
+      }
+    }
     const value = String(url).endsWith('/package.yml') ? new TextEncoder().encode(adminer.packageYaml)
       : String(url).endsWith('/lzc-manifest.yml') ? new TextEncoder().encode(adminer.manifestYaml)
       : String(url).endsWith('.png') ? new Uint8Array([137,80,78,71,13,10,26,10])
@@ -95,7 +105,19 @@ await app.search();
 assert.equal(elements.get('results').children.length, 3);
 assert.equal(assetFetches, 0);
 assert.equal(elements.get('heroStats').children.length, 4);
-assert.deepEqual(elements.get('filters').children.map(button => button.textContent), ['全部', '热门', '最近创建', '最近更新']);
+assert.deepEqual(elements.get('filters').children.map(button => button.textContent), ['全部', '热门', '最近创建', '最近更新', 'LPK V1', 'LPK V2']);
+elements.get('filters').children[4].onclick();
+await app.search();
+assert.equal(elements.get('results').children.length, 1);
+assert.match(textOf(elements.get('results')), /LPK V1/);
+await find(elements.get('results'), node => node.className === 'download').onclick();
+assert.equal(globalThis.downloadedBlob.type, "application/zip");
+const legacy = Buffer.from(await globalThis.downloadedBlob.arrayBuffer());
+assert.equal(legacy.readUInt32LE(0), 0x04034b50);
+assert.ok(!legacy.includes('package.yml'));
+elements.get('filters').children[5].onclick();
+await app.search();
+assert.equal(elements.get('results').children.length, 2);
 
 elements.get('filters').children[1].onclick();
 await app.search();
@@ -130,6 +152,7 @@ assert.ok(button, 'download button should exist');
 await button.onclick();
 assert.ok(assetFetches >= 2);
 assert.equal(globalThis.downloaded, 'community.lazycat.app.adminer-v6.2.0.lpk');
+assert.equal(globalThis.downloadedBlob.type, "application/x-tar");
 const lpk = Buffer.from(await globalThis.downloadedBlob.arrayBuffer());
 assert.ok(lpk.includes('deploy_params.yml'));
 assert.ok(lpk.includes('compose.override.yml'));

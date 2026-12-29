@@ -24,15 +24,15 @@ fn valid_package_id(id: &str) -> bool {
 }
 
 fn lint(package: &str, manifest: &str) -> Result<(), Verdict> {
-    let package = parse(package, "package.yml", false)?;
-    let id = package["package"].as_str().ok_or_else(|| Verdict::Reject("package.yml: package is missing".into()))?;
+    let manifest = parse(manifest, "lzc-manifest.yml", true)?;
+    let package = if package.is_empty() { &manifest } else { &parse(package, "package.yml", false)? };
+    let id = package["package"].as_str().ok_or_else(|| Verdict::Reject("package is missing".into()))?;
     if !valid_package_id(id) { return Err(Verdict::Reject(format!("invalid package ID: {id}"))); }
     let version = &package["version"];
-    if version.is_null() || version.as_str().is_some_and(str::is_empty) {
-        return Err(Verdict::Reject("package.yml: version is missing".into()));
+    if version.is_badvalue() || version.is_null() || version.as_str().is_some_and(str::is_empty) {
+        return Err(Verdict::Reject("version is missing".into()));
     }
 
-    let manifest = parse(manifest, "lzc-manifest.yml", true)?;
     let subdomain = &manifest["application"]["subdomain"];
     match subdomain {
         Yaml::String(value) if !value.trim().is_empty() => Ok(()),
@@ -61,6 +61,13 @@ mod tests {
 
     const PACKAGE: &str = "package: community.lazycat.app.demo\nversion: 1.0.0\n";
     const MANIFEST: &str = "application:\n  subdomain: demo\nservices:\n  app:\n    image: registry.example/app:1\n";
+
+    #[test]
+    fn inline_metadata_requires_package_and_version() {
+        assert!(lint("", &format!("{PACKAGE}{MANIFEST}")).is_ok());
+        assert!(lint("", MANIFEST).is_err());
+        assert!(lint("", &format!("package: cloud.demo\n{MANIFEST}")).is_err());
+    }
 
     #[test]
     fn accepts_standard_v2_metadata() { assert!(lint(PACKAGE, MANIFEST).is_ok()); }
